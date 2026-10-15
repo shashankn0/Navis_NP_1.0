@@ -9,75 +9,11 @@ import { useApiKey } from "@/contexts/ApiKeyContext";
 import { apiKeyAPI } from "@/services/supabase";
 import { cn } from "@/lib/utils";
 
-// IMPLEMENT LATER: Replace this mock data with real data from the backend (Supabase).
-// Expected data structure:
-// - tickets: Array<{
-//     id: string,
-//     customer: string,
-//     status: 'active' | 'pending' | 'resolved' | 'closed',
-//     callStatus: 'in_progress' | 'waiting' | 'completed' | 'scheduled',
-//     priority: 'low' | 'medium' | 'high' | 'urgent',
-//     createdAt: Date,
-//     updatedAt: Date,
-//     assignedAgentId: string,
-//     category: string,
-//     description: string,
-//     customerPhone?: string,
-//     customerEmail?: string
-//   }>
-// - Real-time updates via WebSocket for ticket status changes
-// - Filtering by agent assignment and ticket status
-const mockTickets = [
-  { id: "TCK-001", customer: "Jane Doe", status: "Active", callStatus: "In Progress", priority: "high", createdAt: new Date(), category: "Technical Support" },
-  { id: "TCK-002", customer: "John Smith", status: "Pending", callStatus: "Waiting", priority: "medium", createdAt: new Date(), category: "Billing" },
-  { id: "TCK-003", customer: "Sarah Johnson", status: "Active", callStatus: "Completed", priority: "low", createdAt: new Date(), category: "General Inquiry" },
-  { id: "TCK-004", customer: "Mike Chen", status: "Pending", callStatus: "Scheduled", priority: "urgent", createdAt: new Date(), category: "Technical Support" },
-  { id: "TCK-005", customer: "Emily Rodriguez", status: "Active", callStatus: "In Progress", priority: "medium", createdAt: new Date(), category: "Account Management" },
-];
-
 // Notifications section removed from dashboard
-
-// IMPLEMENT LATER: Replace with real inbound number data from backend
-// Expected data structure:
-// - availableNumbers: Array<{
-//     id: string,
-//     phoneNumber: string,
-//     type: 'local' | 'toll_free' | 'international',
-//     location: string,
-//     status: 'available' | 'assigned' | 'pending',
-//     assignedAgentId?: string,
-//     createdAt: Date
-//   }>
-// - currentInboundNumber: {
-//     agentId: string,
-//     inboundNumber: string,
-//     numberId: string,
-//     assignedAt: Date,
-//     status: 'active' | 'inactive'
-//   }
-// Backend API endpoints needed:
-// - GET /api/agents/{agentId}/inbound-numbers - Fetch available numbers for agent
-// - PUT /api/agents/{agentId}/inbound-number - Update selected inbound number
-// - POST /api/phone-numbers/request - Request new phone number (if feature enabled)
-const mockAvailableNumbers = [
-  { id: "num-1", phoneNumber: "+1 (555) 123-4567", type: "local", location: "New York, NY", status: "available" },
-  { id: "num-2", phoneNumber: "+1 (800) 555-0123", type: "toll_free", location: "Toll-Free", status: "available" },
-  { id: "num-3", phoneNumber: "+1 (555) 987-6543", type: "local", location: "Los Angeles, CA", status: "assigned" },
-];
-
-const mockCurrentInboundNumber = {
-  agentId: "agent-123",
-  inboundNumber: "+1 (555) 123-4567",
-  numberId: "num-1",
-  assignedAt: new Date(Date.now() - 86400000), // 1 day ago
-  status: "active"
-};
 
 export default function Dashboard() {
   const navigate = useNavigate();
   const { apiKeyMasked, save: saveApiKey, remove: removeApiKey, refresh: refreshApiKey } = useApiKey();
-  // IMPLEMENT LATER: Fetch tickets and call data for the current agent from Supabase.
-  // const [tickets] = useState(mockTickets);
   const [tickets, setTickets] = useState<Ticket[]>([]);
   const [ticketsLoading, setTicketsLoading] = useState<boolean>(true);
   const [ticketsError, setTicketsError] = useState<string | null>(null);

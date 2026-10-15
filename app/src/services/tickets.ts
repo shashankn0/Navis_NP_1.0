@@ -461,7 +461,9 @@ export const ticketAPI = {
   },
 
   /**
-   * Helper function to get ticket statistics
+   * Helper function to get ticket statistics.
+   * Uses head-only COUNT queries (no rows are transferred) instead of downloading every ticket.
+   * `byPriority` always lists all four priorities, including those with zero tickets.
    */
   async getTicketStats(): Promise<{
     total: number;
@@ -471,37 +473,38 @@ export const ticketAPI = {
     byPriority: Record<string, number>;
   }> {
     console.log('📊 Getting ticket statistics');
-    
-    try {
-      const { data, error } = await supabase
-        .from('tickets')
-        .select('status, priority');
 
+    const priorities: Array<Ticket['priority']> = ['low', 'medium', 'high', 'urgent'];
+
+    const count = async (column?: 'status' | 'priority', value?: string): Promise<number> => {
+      let query = supabase.from('tickets').select('id', { count: 'exact', head: true });
+      if (column && value !== undefined) {
+        query = query.eq(column, value);
+      }
+      const { count: n, error } = await query;
       if (error) {
         console.error('❌ Error getting ticket stats:', error);
         throw new Error(error.message || 'Failed to get ticket statistics');
       }
+      return n ?? 0;
+    };
 
-      const tickets = data || [];
-      const total = tickets.length;
-      const open = tickets.filter(t => t.status === 'open').length;
-      const inProgress = tickets.filter(t => t.status === 'in-progress').length;
-      const resolved = tickets.filter(t => t.status === 'resolved').length;
+    try {
+      const [total, open, inProgress, resolved, ...priorityCounts] = await Promise.all([
+        count(),
+        count('status', 'open'),
+        count('status', 'in-progress'),
+        count('status', 'resolved'),
+        ...priorities.map((priority) => count('priority', priority)),
+      ]);
 
-      const byPriority = tickets.reduce((acc, ticket) => {
-        acc[ticket.priority] = (acc[ticket.priority] || 0) + 1;
-        return acc;
-      }, {} as Record<string, number>);
+      const byPriority = Object.fromEntries(
+        priorities.map((priority, i) => [priority, priorityCounts[i]])
+      ) as Record<string, number>;
 
       console.log('✅ Ticket stats retrieved:', { total, open, inProgress, resolved });
 
-      return {
-        total,
-        open,
-        inProgress,
-        resolved,
-        byPriority
-      };
+      return { total, open, inProgress, resolved, byPriority };
     } catch (error: any) {
       console.error('❌ Failed to get ticket stats:', error);
       throw error;
