@@ -3,7 +3,7 @@
 
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.39.3";
-import { EmbeddingGenerator } from "./lib/embedding-generator.ts";
+import { EmbeddingGenerator } from "../_shared/embedding-generator.ts";
 import { ErrorHandler, ERROR_CODES } from "./lib/error-handler.ts";
 import { Logger } from "./lib/logger.ts";
 
@@ -12,6 +12,14 @@ const corsHeaders = {
   "Access-Control-Allow-Headers":
     "authorization, x-client-info, apikey, content-type",
 };
+
+const MAX_MATCH_COUNT = 50;
+
+/** Coerce an untrusted request value to a finite number within [min, max]. */
+function clampNumber(value: unknown, min: number, max: number, fallback: number): number {
+  const n = typeof value === "number" ? value : Number.NaN;
+  return Number.isFinite(n) ? Math.min(max, Math.max(min, n)) : fallback;
+}
 
 interface SearchRequest {
   query: string;
@@ -70,14 +78,11 @@ serve(async (req) => {
 
     // Parse request body
     const body: SearchRequest = await req.json();
-    const {
-      query,
-      similarity_threshold = 0.7,
-      match_count = 10,
-      search_type = "chunks",
-    } = body;
+    const { query, search_type = "chunks" } = body;
+    const similarity_threshold = clampNumber(body.similarity_threshold, 0, 1, 0.7);
+    const match_count = Math.floor(clampNumber(body.match_count, 1, MAX_MATCH_COUNT, 10));
 
-    if (!query || query.trim().length === 0) {
+    if (typeof query !== "string" || query.trim().length === 0) {
       return new Response(
         JSON.stringify({
           success: false,
@@ -145,20 +150,10 @@ serve(async (req) => {
       );
     }
 
-    // Generate embedding for the query
-    const embeddingDimensions = 384;
+    // Embed the query with the same model that embedded the stored chunks
+    // (the embedder validates the vector length).
     logger.info("Generating query embedding");
-    const queryEmbedding = await EmbeddingGenerator.generateEmbedding(
-      query,
-      embeddingDimensions
-    );
-
-    // Validate embedding
-    if (!Array.isArray(queryEmbedding) || queryEmbedding.length !== embeddingDimensions) {
-      throw new Error(
-        `Invalid embedding: expected array of length ${embeddingDimensions}, got ${Array.isArray(queryEmbedding) ? queryEmbedding.length : typeof queryEmbedding}`
-      );
-    }
+    const queryEmbedding = await EmbeddingGenerator.generateEmbedding(query);
 
     logger.info("Query embedding generated", {
       dimensions: queryEmbedding.length,

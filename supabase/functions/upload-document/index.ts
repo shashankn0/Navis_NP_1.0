@@ -4,6 +4,9 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.39.3";
 
+// File types process-document can extract text from.
+const PROCESSABLE_EXTENSIONS = ["txt", "pdf", "docx", "pptx"];
+
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Headers":
@@ -206,8 +209,8 @@ serve(async (req) => {
       );
     }
 
-    // Auto-trigger processing for text files
-    if (fileExtension === "txt") {
+    // Auto-trigger indexing for every format process-document can read
+    if (PROCESSABLE_EXTENSIONS.includes(fileExtension)) {
       try {
         const functionsUrl = `${supabaseUrl}/functions/v1/process-document`;
         // Use the user's token (not service role key) since process-document validates user.id
@@ -221,8 +224,7 @@ serve(async (req) => {
             documentId: document.id,
             userId: user.id,
             bucketName: bucketName,
-            chunkSize: 220,
-            chunkOverlap: 60,
+            // No chunkSize / chunkOverlap: process-document owns the chunking defaults.
           }),
         });
 
