@@ -64,6 +64,9 @@ DROP POLICY IF EXISTS document_chunks_insert ON public.document_chunks;
 DROP POLICY IF EXISTS document_chunks_update ON public.document_chunks;
 DROP POLICY IF EXISTS document_chunks_delete ON public.document_chunks;
 
+-- WARNING: these policies are open to EVERY role, including the public `anon` role, and the search
+-- functions below are executable by PUBLIC. Fine for a throwaway dev project, NOT for anything with
+-- real documents. Run Documentation/harden-document-access.sql right after this script.
 -- Create open RLS policies for testing (you can restrict these later)
 CREATE POLICY documents_select ON public.documents
   FOR SELECT USING (true);
@@ -239,6 +242,7 @@ $$;
 -- SELECT * FROM public.search_documents(array_fill(0.1, ARRAY[384])::vector(384), 0.5, 5);
 
 -- Step 10: Grant necessary permissions
+-- (superseded by Documentation/harden-document-access.sql, which limits these to service_role)
 GRANT EXECUTE ON FUNCTION public.search_document_chunks TO authenticated;
 GRANT EXECUTE ON FUNCTION public.search_documents TO authenticated;
 GRANT EXECUTE ON FUNCTION public.insert_sample_document_data TO authenticated;
