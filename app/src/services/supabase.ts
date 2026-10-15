@@ -1,7 +1,17 @@
 import { createClient } from '@supabase/supabase-js';
 
-const supabaseUrl = process.env.REACT_APP_SUPABASE_URL || 'https://fjdurojwqtqoydmqjvmk.supabase.co';
-const supabaseAnonKey = process.env.REACT_APP_SUPABASE_ANON_KEY || 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImZqZHVyb2p3cXRxb3lkbXFqdm1rIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NTE2MzU0NTQsImV4cCI6MjA2NzIxMTQ1NH0.jcz4nwvURFMqkicKBf-_oEk_rZFT2jdm365oWzn6CYQ';
+const supabaseUrl = process.env.REACT_APP_SUPABASE_URL;
+const supabaseAnonKey = process.env.REACT_APP_SUPABASE_ANON_KEY;
+
+// No fallbacks on purpose. A hardcoded default meant a fresh clone with no .env silently used the
+// shared production project, so a local `npm start` could create users and edit real data.
+if (!supabaseUrl || !supabaseAnonKey) {
+  throw new Error(
+    'Missing Supabase configuration: set REACT_APP_SUPABASE_URL and REACT_APP_SUPABASE_ANON_KEY. ' +
+      'Locally, copy app/.env.example to app/.env and fill it in. On Vercel, add both under ' +
+      'Project Settings > Environment Variables and redeploy.'
+  );
+}
 
 export const supabase = createClient(supabaseUrl, supabaseAnonKey);
 

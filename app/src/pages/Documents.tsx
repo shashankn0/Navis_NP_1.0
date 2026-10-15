@@ -530,7 +530,7 @@ export default function Documents() {
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   // API Configuration
-  const API_BASE_URL = process.env.REACT_APP_SUPABASE_URL || 'https://fjdurojwqtqoydmqjvmk.supabase.co';
+  const API_BASE_URL = process.env.REACT_APP_SUPABASE_URL as string;
   const API_FUNCTIONS_URL = `${API_BASE_URL}/functions/v1`;
 
   // Get auth headers for API calls
