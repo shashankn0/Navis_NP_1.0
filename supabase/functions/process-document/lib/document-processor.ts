@@ -1,5 +1,22 @@
 // Document processor for text extraction and chunking
 
+import { extractDocxText, extractPptxText } from "./office-extractor.ts";
+
+/**
+ * Chunking defaults. ~900 characters is roughly 200 tokens: small enough that a retrieved chunk
+ * is a focused passage an agent can read mid-call, large enough to hold a complete policy step
+ * or FAQ answer. These are starting points; tune them against a retrieval eval set.
+ */
+export const DEFAULT_CHUNK_SIZE = 900;
+export const DEFAULT_CHUNK_OVERLAP = 100;
+
+const MIN_CHUNK_SIZE = 100; // chunkSize values below this are raised to it
+const MIN_CHUNK_PROGRESS = 50; // a chunk is never ended less than this many chars after its start
+const FORWARD_TOLERANCE = 50; // a chunk may run this far past chunkSize to reach a clean boundary
+const TAIL_ABSORB_RATIO = 0.15; // a remainder this small (x chunkSize) is merged into the last chunk
+const MIN_OVERLAP_RATIO = 0.3; // a sentence/paragraph-aligned overlap must be at least this much of chunkOverlap
+const MAX_OVERLAP_STRETCH = 1.5; // ...and may be up to this much of chunkOverlap, to reach a sentence/paragraph start
+
 export interface Chunk {
   content: string;
   index: number;
@@ -120,9 +137,7 @@ export class DocumentProcessor {
       ) ||
       extension === "docx"
     ) {
-      // DOCX is a ZIP file containing XML
-      // For now, return a placeholder - in production, use a DOCX parsing library
-      throw new Error("DOCX extraction not yet implemented. Please use TXT files for now.");
+      return await extractDocxText(fileBuffer);
     }
 
     // Handle PPTX files
@@ -132,399 +147,241 @@ export class DocumentProcessor {
       ) ||
       extension === "pptx"
     ) {
-      // PPTX is a ZIP file containing XML
-      // For now, return a placeholder - in production, use a PPTX parsing library
-      throw new Error("PPTX extraction not yet implemented. Please use TXT files for now.");
+      return await extractPptxText(fileBuffer);
     }
 
     throw new Error(`Unsupported file type: ${fileType}`);
   }
 
   /**
-   * Chunk text for embeddings with testing-focused parameters.
+   * Split text into overlapping chunks for embedding.
    *
-   * Parameters:
-   * - max_chunk_chars = 220
-   * - overlap_chars = 60
-   * - Priority: paragraph → sentence → whitespace → hard cut (never mid-word)
+   * Break priority when a chunk is full: paragraph -> sentence -> line -> whitespace -> hard cut.
+   * Each chunk after the first repeats about `chunkOverlap` characters of the previous chunk's
+   * tail, starting at a paragraph or sentence boundary when one is close enough (the overlap may
+   * stretch to 1.5x for that), otherwise at a word boundary.
    *
-   * Root-cause note (2026-02): previously, overlap started at `endIndex - overlapSize` without snapping
-   * to a word boundary, producing mid-word fragments like "ment Deployment...".
-   *
-   * Requirements:
-   * - chunk_index starts at 0 and increments sequentially
-   * - startChar/endChar offsets map to the cleaned text (stored in content_text)
-   * - content_length must match stored chunk length
-   * - Overlap: next chunk begins ~60 chars before previous chunk ends (adjusted to safe boundary)
+   * Guarantees (covered by document-processor.test.ts):
+   * - `content === cleanedText.slice(startIndex, endIndex)`; offsets index into `cleanText(text)`,
+   *   which is what process-document stores in `documents.content_text`.
+   * - `index` is sequential from 0; chunk starts are strictly increasing.
+   * - No gaps: every character of the cleaned text lands in at least one chunk.
+   * - Chunks are trimmed (no leading/trailing whitespace) and never split a surrogate pair.
+   * - `chunkSize` is a soft limit. A chunk may run long by the break-point tolerance
+   *   (FORWARD_TOLERANCE) and by up to TAIL_ABSORB_RATIO of `chunkSize` when a short tail is
+   *   absorbed instead of emitting a near-duplicate final chunk.
    */
   static chunkText(
     text: string,
-    chunkSize: number = 1000, // Max chunk size in characters
-    chunkOverlap: number = 100 // Overlap size in characters
+    chunkSize: number = DEFAULT_CHUNK_SIZE,
+    chunkOverlap: number = DEFAULT_CHUNK_OVERLAP
   ): Chunk[] {
     if (!text || text.trim().length === 0) {
       return [];
     }
 
-    // Clean and normalize text while preserving paragraph structure
-    const cleanedText = this.cleanText(text);
-    
-    // Use provided parameters
-    const maxChunkChars = chunkSize;
-    const overlapChars = chunkOverlap;
+    const size = Number.isFinite(chunkSize) ? Math.max(MIN_CHUNK_SIZE, Math.floor(chunkSize)) : DEFAULT_CHUNK_SIZE;
+    const requestedOverlap = Number.isFinite(chunkOverlap) ? Math.floor(chunkOverlap) : DEFAULT_CHUNK_OVERLAP;
+    // Overlap above half the chunk size would make chunks mostly duplicates.
+    const overlap = Math.min(Math.max(0, requestedOverlap), Math.floor(size / 2));
 
-    // Use boundary-aware chunking with provided parameters
-    return this.chunkByBoundariesWithPriority(cleanedText, maxChunkChars, overlapChars);
+    return this.chunkByBoundaries(this.cleanText(text), size, overlap);
   }
 
-  /**
-   * Split text into paragraphs while preserving structure.
-   * NOTE: currently not used for index math (we chunk directly over the full string),
-   * but kept for possible future use and readability.
-   */
-  private static splitIntoParagraphs(text: string): string[] {
-    // Split by double newlines, but also handle single newlines that indicate paragraphs
-    const paragraphs = text
-      .split(/\n\s*\n/)
-      .map(p => p.trim())
-      .filter(p => p.length > 0);
-    
-    // If no clear paragraphs, try splitting by single newlines for structured text
-    if (paragraphs.length === 1 && text.includes('\n')) {
-      return text
-        .split('\n')
-        .map(p => p.trim())
-        .filter(p => p.length > 20) // Filter out very short lines (likely not paragraphs)
-        .map(p => p + '.'); // Add period for sentence boundary detection
-    }
-    
-    return paragraphs;
-  }
-
-  /**
-   * Chunk by paragraphs - one chunk per paragraph, respecting paragraph boundaries.
-   * This is ideal for test documents with clear paragraph structure.
-   * Ensures the returned `content` matches `text.slice(startIndex, endIndex)` exactly.
-   */
-  private static chunkByParagraphs(
-    text: string,
-    paragraphs: string[]
-  ): Chunk[] {
+  private static chunkByBoundaries(text: string, maxChars: number, overlapChars: number): Chunk[] {
     const chunks: Chunk[] = [];
-    let currentPos = 0;
-    let chunkIndex = 0;
-
-    // Split text by paragraph boundaries while tracking positions
-    const paraBoundaries: Array<{ start: number; end: number; content: string }> = [];
-    const paraSplitRegex = /\n\s*\n/;
-    let lastEnd = 0;
-
-    // Find all paragraph boundaries
-    let match;
-    const regex = new RegExp(paraSplitRegex.source, 'g');
-    while ((match = regex.exec(text)) !== null) {
-      if (match.index > lastEnd) {
-        const paraContent = text.slice(lastEnd, match.index).trim();
-        if (paraContent.length > 0) {
-          // Find exact trimmed boundaries
-          const slice = text.slice(lastEnd, match.index);
-          const trimmedStart = lastEnd + slice.search(/\S/);
-          const trimmedEnd = match.index - (slice.match(/\s*$/) || [''])[0].length;
-          paraBoundaries.push({
-            start: trimmedStart,
-            end: trimmedEnd,
-            content: paraContent,
-          });
-        }
-      }
-      lastEnd = match.index + match[0].length;
-    }
-
-    // Handle last paragraph
-    if (lastEnd < text.length) {
-      const paraContent = text.slice(lastEnd).trim();
-      if (paraContent.length > 0) {
-        const slice = text.slice(lastEnd);
-        const trimmedStart = lastEnd + slice.search(/\S/);
-        const trimmedEnd = text.length - (slice.match(/\s*$/) || [''])[0].length;
-        paraBoundaries.push({
-          start: trimmedStart,
-          end: trimmedEnd,
-          content: paraContent,
-        });
-      }
-    }
-
-    // Create chunks from paragraph boundaries
-    for (const boundary of paraBoundaries) {
-      chunks.push({
-        content: boundary.content,
-        index: chunkIndex,
-        startIndex: boundary.start,
-        endIndex: boundary.end,
-      });
-      chunkIndex++;
-    }
-
-    return chunks;
-  }
-
-  /**
-   * Chunk by boundaries with priority-based splitting (testing-focused).
-   * Priority: paragraph → sentence → whitespace → hard cut (never mid-word).
-   * 
-   * Parameters:
-   * - maxChunkChars: maximum chunk size (220)
-   * - overlapChars: overlap size (60)
-   * 
-   * Ensures the returned `content` matches `text.slice(startIndex, endIndex)` exactly.
-   */
-  private static chunkByBoundariesWithPriority(
-    text: string,
-    maxChunkChars: number,
-    overlapChars: number
-  ): Chunk[] {
-    const chunks: Chunk[] = [];
-    let start = 0;
-    let chunkIndex = 0;
-
-    // Snap initial start to a non-whitespace boundary (keep 0 as-is)
-    start = this.snapStartForward(text, start);
+    const tailAbsorbChars = Math.floor(maxChars * TAIL_ABSORB_RATIO);
+    let start = this.skipWhitespace(text, 0);
 
     while (start < text.length) {
-      let end = Math.min(start + maxChunkChars, text.length);
+      let end = Math.min(start + maxChars, text.length);
 
-      // If not at end, find best break point using priority
       if (end < text.length) {
-        end = this.findBestBreakPoint(text, start, end, maxChunkChars);
+        end = this.findBestBreakPoint(text, start, end, maxChars);
+        // A tiny remainder would become a final chunk that is almost entirely overlap; absorb it.
+        if (text.length - end <= tailAbsorbChars) {
+          end = text.length;
+        }
       }
 
-      // Ensure minimum progress / no empty chunk
-      end = Math.max(end, Math.min(text.length, start + 50)); // Minimum 50 chars
-      end = Math.min(end, text.length);
+      const reachedEnd = end >= text.length;
+      end = this.trimEndWhitespace(text, start, end);
 
-      const content = text.slice(start, end);
-      if (content.length > 0) {
-        chunks.push({
-          content,
-          index: chunkIndex,
-          startIndex: start,
-          endIndex: end,
-        });
-        chunkIndex += 1;
-      }
+      chunks.push({
+        content: text.slice(start, end),
+        index: chunks.length,
+        startIndex: start,
+        endIndex: end,
+      });
 
-      if (end >= text.length) {
+      if (reachedEnd) {
         break;
       }
 
-      // Next start = end - overlap, snapped forward to safe boundary
-      // Overlap: next chunk begins ~overlapChars before previous chunk ends
-      const nextStartCandidate = Math.max(0, end - overlapChars);
-      const minForwardProgress = start + Math.floor(maxChunkChars * 0.3); // Ensure forward progress
-      start = Math.max(nextStartCandidate, minForwardProgress);
-      start = this.snapStartForward(text, start);
-
-      // Safety: always move forward
-      if (chunks.length > 0 && start <= chunks[chunks.length - 1].startIndex) {
-        start = chunks[chunks.length - 1].endIndex;
-        start = this.snapStartForward(text, start);
+      let next = this.skipWhitespace(text, this.findOverlapStart(text, start, end, overlapChars, maxChars));
+      if (next <= start) {
+        // Defensive: always move forward.
+        next = this.skipWhitespace(text, end);
       }
-
-      // Final safety: if we haven't moved forward enough, force progress
-      if (chunks.length > 0 && start <= chunks[chunks.length - 1].endIndex - overlapChars) {
-        start = chunks[chunks.length - 1].endIndex - overlapChars;
-        start = this.snapStartForward(text, start);
-      }
+      start = next;
     }
 
     return chunks;
   }
 
   /**
-   * Find best break point using priority: paragraph → sentence → whitespace → hard cut
+   * Choose where a chunk ends. `target` is `start + maxChars`; we search backwards from it
+   * (and a little past it) for the best natural boundary.
+   * Returns an exclusive end offset in (start, target + FORWARD_TOLERANCE].
    */
   private static findBestBreakPoint(
     text: string,
     start: number,
     target: number,
-    maxChunkChars: number
+    maxChars: number
   ): number {
-    // Search window: look backward from target, up to ~40% of chunk size
-    const searchWindow = Math.floor(maxChunkChars * 0.4);
-    const winStart = Math.max(start, target - searchWindow);
-    const winEnd = Math.min(text.length, target + 50); // Small forward tolerance
+    const winStart = Math.max(start, target - Math.floor(maxChars * 0.4));
+    const winEnd = Math.min(text.length, target + FORWARD_TOLERANCE);
     const window = text.slice(winStart, winEnd);
+    // Paragraph / sentence / line breaks are only used if they leave a reasonably full chunk.
+    const minEnd = start + Math.floor(maxChars * 0.5);
 
-    // Priority 1: Paragraph boundary (\n\n)
+    // 1) Paragraph break.
     const paraIdx = window.lastIndexOf("\n\n");
     if (paraIdx !== -1) {
       const abs = winStart + paraIdx + 2;
-      // Only use if it's not too close to start (at least 50% of chunk size)
-      if (abs >= start + Math.floor(maxChunkChars * 0.5)) {
-        return abs;
-      }
+      if (abs >= minEnd) return this.avoidSplittingSurrogate(text, abs);
     }
 
-    // Priority 2: Sentence boundary (. ! ? followed by space/newline)
-    const sentenceRe = /[.!?]+[\s\n]+/g;
+    // 2) Sentence end: . ! ? (plus closing quotes/brackets) followed by whitespace.
+    const sentenceRe = /[.!?]["')\]]*\s+/g;
+    let lastSentenceEnd = -1;
     let match: RegExpExecArray | null;
-    let lastSentence = -1;
-    let lastSentenceAbs = -1;
-    
-    // Reset regex lastIndex
-    sentenceRe.lastIndex = 0;
     while ((match = sentenceRe.exec(window)) !== null) {
-      lastSentence = match.index;
-      lastSentenceAbs = winStart + match.index + match[0].length;
+      lastSentenceEnd = winStart + match.index + match[0].length;
     }
-    
-    if (lastSentenceAbs !== -1 && lastSentenceAbs >= start + Math.floor(maxChunkChars * 0.5)) {
-      return lastSentenceAbs;
+    if (lastSentenceEnd >= minEnd) return this.avoidSplittingSurrogate(text, lastSentenceEnd);
+
+    // 3) Line break (bullet lists, FAQs without terminal punctuation).
+    const lineIdx = window.lastIndexOf("\n");
+    if (lineIdx !== -1) {
+      const abs = winStart + lineIdx + 1;
+      if (abs >= minEnd) return this.avoidSplittingSurrogate(text, abs);
     }
 
-    // Priority 3: Whitespace boundary (space, tab, newline)
-    const whitespaceRe = /[\s\n]+/g;
-    whitespaceRe.lastIndex = 0;
-    let lastWhitespace = -1;
-    let lastWhitespaceAbs = -1;
-    
-    while ((match = whitespaceRe.exec(window)) !== null) {
-      if (match.index + winStart <= target) {
-        lastWhitespace = match.index;
-        lastWhitespaceAbs = winStart + match.index + match[0].length;
-      } else {
-        break;
+    // 4) Any whitespace at or before the target.
+    for (let i = Math.min(target, text.length) - 1; i >= winStart && i > start + MIN_CHUNK_PROGRESS; i--) {
+      if (this.isWhitespace(text.charAt(i))) {
+        return i + 1;
       }
     }
-    
-    if (lastWhitespaceAbs !== -1 && lastWhitespaceAbs >= start + 50) {
-      return lastWhitespaceAbs;
-    }
 
-    // Priority 4: Hard cut, but ensure we don't cut mid-word
-    // Fall back to snapping backward to word boundary
-    return this.snapEndBackward(text, start, target);
+    // 5) Hard cut (no whitespace nearby, e.g. a very long URL). Never split a surrogate pair.
+    return this.avoidSplittingSurrogate(text, Math.max(target, start + MIN_CHUNK_PROGRESS));
   }
 
   /**
-   * Chunk by boundaries (paragraph → sentence → word), with safe overlap.
-   * Ensures the returned `content` matches `text.slice(startIndex, endIndex)` exactly.
+   * Choose where the next chunk starts so it repeats the tail of the previous chunk.
+   *
+   * Preference order: a paragraph start, then a sentence start (whichever lies closest to
+   * `overlap` characters before `end`, within [MIN_OVERLAP_RATIO, MAX_OVERLAP_STRETCH] x overlap),
+   * then a word start at most `overlap` characters back, then a plain cut for unbreakable text.
+   * Returns an offset in (start, end].
    */
-  private static chunkByBoundaries(
+  private static findOverlapStart(
     text: string,
-    chunkSize: number,
-    overlapSize: number
-  ): Chunk[] {
-    const chunks: Chunk[] = [];
-    let start = 0;
-    let chunkIndex = 0;
+    start: number,
+    end: number,
+    overlap: number,
+    maxChars: number
+  ): number {
+    if (overlap <= 0) return end;
 
-    // Snap initial start to a non-whitespace boundary (keep 0 as-is).
-    start = this.snapStartForward(text, start);
+    const ideal = end - overlap;
+    const farthest = Math.max(
+      start + 1,
+      end - Math.min(Math.floor(overlap * MAX_OVERLAP_STRETCH), Math.floor(maxChars / 2))
+    );
+    const nearest = end - Math.ceil(overlap * MIN_OVERLAP_RATIO);
 
-    while (start < text.length) {
-      let end = Math.min(start + chunkSize, text.length);
+    if (farthest <= nearest) {
+      // Scan a few characters before the window so a terminator just outside it still counts.
+      const scanFrom = Math.max(start, farthest - 4);
+      const window = text.slice(scanFrom, nearest + 1);
 
-      // If not at end, prefer breaking at natural boundaries near `end`.
-      if (end < text.length) {
-        const preferred = this.findBestEnd(text, start, end, chunkSize);
-        if (preferred > start + 200) {
-          end = preferred;
-        } else {
-          // Fallback: ensure we don't cut mid-word.
-          end = this.snapEndBackward(text, start, end);
+      const closest = (positions: number[]): number => {
+        let best = -1;
+        for (const pos of positions) {
+          if (pos < farthest || pos > nearest) continue;
+          if (best === -1 || Math.abs(pos - ideal) < Math.abs(best - ideal)) best = pos;
         }
-      }
+        return best;
+      };
+      const collect = (re: RegExp): number[] => {
+        const positions: number[] = [];
+        let m: RegExpExecArray | null;
+        while ((m = re.exec(window)) !== null) positions.push(scanFrom + m.index + m[0].length);
+        return positions;
+      };
 
-      // Ensure minimum progress / no empty chunk.
-      end = Math.max(end, Math.min(text.length, start + 200));
-      end = Math.min(end, text.length);
-
-      const content = text.slice(start, end);
-      if (content.length > 0) {
-        chunks.push({ content, index: chunkIndex, startIndex: start, endIndex: end });
-        chunkIndex += 1;
-      }
-
-      if (end >= text.length) {
-        break;
-      }
-
-      // Next start = end - overlap, but snapped forward to a safe boundary so we never begin mid-word.
-      const nextStartCandidate = Math.max(0, end - overlapSize);
-      const minForwardProgress = start + Math.floor(chunkSize * 0.5);
-      start = Math.max(nextStartCandidate, minForwardProgress);
-      start = this.snapStartForward(text, start);
-
-      // Safety: always move forward.
-      if (start <= chunks[chunks.length - 1].startIndex) {
-        start = chunks[chunks.length - 1].endIndex;
-        start = this.snapStartForward(text, start);
-      }
+      const paragraphStart = closest(collect(/\n\s*\n/g));
+      if (paragraphStart !== -1) return paragraphStart;
+      const sentenceStart = closest(collect(/[.!?]["')\]]*\s+/g));
+      if (sentenceStart !== -1) return sentenceStart;
     }
 
-    return chunks;
+    const lo = Math.max(start + 1, ideal);
+    if (lo >= end) return end;
+    return this.avoidSplittingSurrogateStart(text, this.snapStartForward(text, lo, end - 1));
   }
 
   /**
-   * Choose best end boundary near `target`.
+   * If `idx` is not preceded by whitespace, move forward (up to 80 chars, never past `limit`)
+   * to the next word start. If there is none (e.g. a long URL), keep `idx` rather than
+   * skipping text.
    */
-  private static findBestEnd(text: string, start: number, target: number, chunkSize: number): number {
-    // Search window: last ~35% of the chunk plus a little forward tolerance.
-    const winStart = Math.max(start, target - Math.floor(chunkSize * 0.35));
-    const winEnd = Math.min(text.length, target + 250);
-    const window = text.slice(winStart, winEnd);
-
-    // 1) Paragraph break (double newline) – highest priority for coherence.
-    const paraIdx = window.lastIndexOf("\n\n");
-    if (paraIdx !== -1) {
-      const abs = winStart + paraIdx + 2;
-      if (abs >= start + Math.floor(chunkSize * 0.6)) return abs;
-    }
-
-    // 2) Sentence boundary near the end (., !, ?) followed by whitespace/newline.
-    const sentenceRe = /[.!?]+[\s\n]+/g;
-    let match: RegExpExecArray | null;
-    let lastSentence = -1;
-    while ((match = sentenceRe.exec(window)) !== null) {
-      lastSentence = winStart + match.index + match[0].length;
-    }
-    if (lastSentence !== -1 && lastSentence >= start + Math.floor(chunkSize * 0.6)) {
-      return lastSentence;
-    }
-
-    // 3) Word boundary (whitespace/punct) – ensure we don't cut mid-token.
-    return this.snapEndBackward(text, start, target);
-  }
-
-  private static snapStartForward(text: string, idx: number): number {
+  private static snapStartForward(text: string, idx: number, limit: number): number {
     if (idx <= 0) return 0;
+    if (this.isWhitespace(text.charAt(idx - 1))) return idx;
+    const max = Math.min(limit, idx + 80);
+    for (let i = idx + 1; i <= max; i++) {
+      if (this.isWhitespace(text.charAt(i - 1))) return i;
+    }
+    return idx;
+  }
+
+  private static skipWhitespace(text: string, idx: number): number {
     let i = idx;
-    // If we're already on a boundary, keep it.
-    if (this.isBoundaryChar(text.charAt(i - 1))) return i;
-    // Move forward to next boundary within a small window; otherwise fall back to original idx.
-    const maxForward = Math.min(text.length, idx + 80);
-    while (i < maxForward && !this.isBoundaryChar(text.charAt(i - 1))) i++;
-    return Math.min(i, text.length);
+    while (i < text.length && this.isWhitespace(text.charAt(i))) i++;
+    return i;
   }
 
-  private static snapEndBackward(text: string, start: number, idx: number): number {
-    if (idx >= text.length) return text.length;
-    let i = idx;
-    // Move backward to a boundary char so we don't end mid-word.
-    const minBack = Math.max(start + 200, idx - 120);
-    while (i > minBack && !this.isBoundaryChar(text.charAt(i - 1))) i--;
-    return Math.max(i, start + 1);
+  private static trimEndWhitespace(text: string, start: number, end: number): number {
+    let i = end;
+    while (i > start + 1 && this.isWhitespace(text.charAt(i - 1))) i--;
+    return i;
   }
 
-  private static isBoundaryChar(ch: string): boolean {
-    // Boundary = whitespace or common punctuation separating words/sentences.
-    return /\s|[.,;:!?()\[\]{}"'\-]/.test(ch);
+  private static isWhitespace(ch: string): boolean {
+    return /\s/.test(ch);
   }
 
-  private static clamp(n: number, min: number, max: number): number {
-    return Math.max(min, Math.min(max, n));
+  /** An end offset must not fall between the two halves of a surrogate pair. */
+  private static avoidSplittingSurrogate(text: string, end: number): number {
+    if (end > 0 && end < text.length) {
+      const prev = text.charCodeAt(end - 1);
+      if (prev >= 0xd800 && prev <= 0xdbff) return end - 1;
+    }
+    return end;
+  }
+
+  /** A start offset must not point at the low half of a surrogate pair. */
+  private static avoidSplittingSurrogateStart(text: string, start: number): number {
+    if (start > 0 && start < text.length) {
+      const cur = text.charCodeAt(start);
+      if (cur >= 0xdc00 && cur <= 0xdfff) return start - 1;
+    }
+    return start;
   }
 
   /**
