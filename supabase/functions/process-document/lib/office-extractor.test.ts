@@ -8,6 +8,7 @@ import {
   docxXmlToText,
   extractDocxText,
   extractPptxText,
+  MAX_TOTAL_UNCOMPRESSED_BYTES,
   pptxXmlToText,
 } from "./office-extractor.ts";
 import { DocumentProcessor } from "./document-processor.ts";
@@ -41,7 +42,10 @@ interface FixtureFile {
   stored?: boolean; // true = method 0 (no compression)
 }
 
-async function makeZip(files: FixtureFile[], opts: { encrypt?: boolean } = {}): Promise<Uint8Array> {
+async function makeZip(
+  files: FixtureFile[],
+  opts: { encrypt?: boolean; declaredUncompressedSize?: number } = {}
+): Promise<Uint8Array> {
   const enc = new TextEncoder();
   const chunks: Uint8Array[] = [];
   const central: Uint8Array[] = [];
@@ -62,7 +66,7 @@ async function makeZip(files: FixtureFile[], opts: { encrypt?: boolean } = {}): 
     lv.setUint16(8, method, true);
     lv.setUint32(14, crc32(raw), true);
     lv.setUint32(18, data.length, true);
-    lv.setUint32(22, raw.length, true);
+    lv.setUint32(22, opts.declaredUncompressedSize ?? raw.length, true);
     lv.setUint16(26, name.length, true);
     local.set(name, 30);
 
@@ -75,7 +79,7 @@ async function makeZip(files: FixtureFile[], opts: { encrypt?: boolean } = {}): 
     cv.setUint16(10, method, true);
     cv.setUint32(16, crc32(raw), true);
     cv.setUint32(20, data.length, true);
-    cv.setUint32(24, raw.length, true);
+    cv.setUint32(24, opts.declaredUncompressedSize ?? raw.length, true);
     cv.setUint16(28, name.length, true);
     cv.setUint32(42, offset, true);
     cen.set(name, 46);
@@ -211,4 +215,72 @@ test("DocumentProcessor.extractText routes .docx and .pptx by extension and MIME
   );
   assert.equal(await DocumentProcessor.extractText(pptx, "", "deck.pptx"), "Slide 1\nFrom PowerPoint");
   await assert.rejects(DocumentProcessor.extractText(docx, "application/msword", "legacy.doc"), /Unsupported file type/);
+});
+
+// ---- hostile input -----------------------------------------------------------------------
+
+function timeMs(fn: () => unknown): number {
+  const t = performance.now();
+  fn();
+  return performance.now() - t;
+}
+
+test("XML parsing is linear: crafted input with thousands of unclosed tags stays fast", () => {
+  // The earlier regex implementation took ~250 ms for 100 KB of this and grew with the SQUARE of
+  // the input size (minutes for a few MB). 2 MB of each must now finish in well under 1.5 s.
+  const n = 400_000;
+  assert.ok(timeMs(() => docxXmlToText("<w:p>".repeat(n))) < 1500, "unclosed <w:p>");
+  assert.ok(timeMs(() => pptxXmlToText("<a:p>" + "<a:fld>".repeat(n))) < 1500, "unclosed <a:fld>");
+  assert.ok(timeMs(() => docxXmlToText("<w:p>" + "<w:t ".repeat(n))) < 1500, "tag with no closing >");
+  assert.ok(timeMs(() => docxXmlToText("<w:p><w:t>".repeat(n))) < 1500, "unclosed <w:t>");
+});
+
+test("zip bomb: parts that are each under the cap but together exceed it are rejected", async () => {
+  const part = "A".repeat(Math.floor(MAX_TOTAL_UNCOMPRESSED_BYTES * 0.6)); // compresses to a few KB
+  const zip = await makeZip([
+    { name: "ppt/slides/slide1.xml", content: part },
+    { name: "ppt/slides/slide2.xml", content: part },
+  ]);
+  assert.ok(zip.length < 200_000, `fixture should be tiny (got ${zip.length} bytes)`);
+  await assert.rejects(extractPptxText(zip), /Could not read PPTX file: .*too much data/);
+});
+
+test("zip bomb: a single part over the cap is rejected", async () => {
+  const zip = await makeZip([{ name: "word/document.xml", content: "A".repeat(MAX_TOTAL_UNCOMPRESSED_BYTES + 1024) }]);
+  await assert.rejects(extractDocxText(zip), /Could not read DOCX file: .*too much data/);
+});
+
+test("zip bomb: an archive that lies about its uncompressed size is still stopped while inflating", async () => {
+  const zip = await makeZip(
+    [{ name: "word/document.xml", content: "A".repeat(MAX_TOTAL_UNCOMPRESSED_BYTES + 1024) }],
+    { declaredUncompressedSize: 100 }
+  );
+  await assert.rejects(extractDocxText(zip), /Could not read DOCX file: .*too much data/);
+});
+
+test("a normal multi-part presentation stays well inside the budget", async () => {
+  const slides: FixtureFile[] = Array.from({ length: 300 }, (_, i) => ({
+    name: `ppt/slides/slide${i + 1}.xml`,
+    content: A_SLIDE(ap(`Slide body ${i + 1} `.repeat(40))),
+  }));
+  const text = await extractPptxText(await makeZip(slides));
+  assert.ok(text.startsWith("Slide 1\nSlide body 1"));
+  assert.ok(text.includes("Slide 300\n"));
+});
+
+test("characters the database cannot store are dropped, not passed through", () => {
+  const xml = W_DOC(
+    wp("<w:r><w:t>nul&#0;byte &#1;ctl &#xD800;lone &#xFFFE;nc ok&#9;tab &#x1F600;</w:t></w:r>") +
+      wp("<w:r><w:t>raw\u0000nul and \u0007bell</w:t></w:r>")
+  );
+  const text = docxXmlToText(xml);
+  assert.equal(text, "nulbyte ctl lone nc ok\ttab \u{1F600}\n\nrawnul and bell");
+  assert.ok(!/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/.test(text));
+});
+
+test("text inside nested paragraphs (text boxes) is kept, inner paragraph first", () => {
+  const xml = W_DOC(
+    "<w:p><w:r><w:t>Outer start </w:t></w:r><w:r><w:txbxContent><w:p><w:r><w:t>Inside box</w:t></w:r></w:p></w:txbxContent></w:r><w:r><w:t>outer end</w:t></w:r></w:p>"
+  );
+  assert.equal(docxXmlToText(xml), "Inside box\n\nOuter start outer end");
 });

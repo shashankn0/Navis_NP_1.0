@@ -2,15 +2,25 @@
 //
 // Both formats are ZIP archives of XML. To keep the edge function free of third-party
 // dependencies, this file contains a minimal ZIP reader (central directory + DEFLATE via the
-// standard DecompressionStream) and small XML-to-text routines. It runs unchanged in Deno
+// standard DecompressionStream) and a small XML-to-text scanner. It runs unchanged in Deno
 // (Supabase Edge Functions) and Node 18+, which is how the tests exercise it.
+//
+// The archives are user uploads, so everything here assumes hostile input: bounded
+// decompression, linear-time parsing, and no characters the database cannot store.
 
 const SIG_EOCD = 0x06054b50;
 const SIG_CENTRAL = 0x02014b50;
 const SIG_LOCAL = 0x04034b50;
 
-/** Guard against zip bombs: the largest single XML part we are willing to inflate. */
-const MAX_ENTRY_BYTES = 50 * 1024 * 1024;
+/**
+ * Zip-bomb guard: the most XML we will inflate for one file, summed over ALL parts. A cap per
+ * part is not enough: DEFLATE reaches ~1000:1, so a small PPTX with thousands of slide parts
+ * could otherwise expand to many GB. Real documents are far below this (the indexer rejects
+ * anything that yields more than ~1.5 MB of text, which is 10-30x less than the XML behind it).
+ */
+export const MAX_TOTAL_UNCOMPRESSED_BYTES = 40 * 1024 * 1024;
+
+const TOO_MUCH_DATA = "the file expands to too much data to process";
 
 interface ZipEntry {
   name: string;
@@ -68,9 +78,10 @@ function readZipDirectory(buf: Uint8Array): ZipEntry[] {
   return entries;
 }
 
-async function readZipEntry(buf: Uint8Array, entry: ZipEntry): Promise<Uint8Array> {
-  if (entry.uncompressedSize > MAX_ENTRY_BYTES) {
-    throw new Error(`"${entry.name}" is too large to process`);
+/** Inflate one entry, refusing to produce more than `limit` bytes (declared sizes can lie). */
+async function readZipEntry(buf: Uint8Array, entry: ZipEntry, limit: number): Promise<Uint8Array> {
+  if (entry.uncompressedSize > limit) {
+    throw new Error(TOO_MUCH_DATA);
   }
 
   const view = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
@@ -83,6 +94,7 @@ async function readZipEntry(buf: Uint8Array, entry: ZipEntry): Promise<Uint8Arra
   const data = buf.subarray(dataStart, dataStart + entry.compressedSize);
 
   if (entry.method === 0) {
+    if (data.length > limit) throw new Error(TOO_MUCH_DATA);
     return data;
   }
   if (entry.method !== 8) {
@@ -97,9 +109,9 @@ async function readZipEntry(buf: Uint8Array, entry: ZipEntry): Promise<Uint8Arra
     const { done, value } = await reader.read();
     if (done) break;
     total += value.length;
-    if (total > MAX_ENTRY_BYTES) {
+    if (total > limit) {
       await reader.cancel();
-      throw new Error(`"${entry.name}" is too large to process`);
+      throw new Error(TOO_MUCH_DATA);
     }
     parts.push(value);
   }
@@ -119,10 +131,30 @@ async function readTextEntries(
   const entries = readZipDirectory(buf).filter((e) => wanted(e.name));
   const decoder = new TextDecoder("utf-8");
   const result = new Map<string, string>();
+  let budget = MAX_TOTAL_UNCOMPRESSED_BYTES;
   for (const entry of entries) {
-    result.set(entry.name, decoder.decode(await readZipEntry(buf, entry)));
+    const bytes = await readZipEntry(buf, entry, budget);
+    budget -= bytes.length;
+    result.set(entry.name, decoder.decode(bytes));
   }
   return result;
+}
+
+/**
+ * XML 1.0 forbids most control characters, and a NUL or lone surrogate in extracted text would
+ * make the later database insert fail. Anything outside the XML 1.0 character range is dropped.
+ */
+function isStorableCodePoint(code: number): boolean {
+  return (
+    code === 0x9 || code === 0xa || code === 0xd ||
+    (code >= 0x20 && code <= 0xd7ff) ||
+    (code >= 0xe000 && code <= 0xfffd) ||
+    (code >= 0x10000 && code <= 0x10ffff)
+  );
+}
+
+function stripInvalidXmlChars(s: string): string {
+  return s.replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F￾￿]/g, "");
 }
 
 function decodeXmlEntities(s: string): string {
@@ -140,36 +172,77 @@ function decodeXmlEntities(s: string): string {
         return "'";
     }
     const code = ent[1] === "x" ? parseInt(ent.slice(2), 16) : parseInt(ent.slice(1), 10);
-    try {
-      return String.fromCodePoint(code);
-    } catch {
-      return "";
-    }
+    return isStorableCodePoint(code) ? String.fromCodePoint(code) : "";
   });
 }
 
-/** Text of each paragraph in a WordprocessingML (`w:`) or DrawingML (`a:`) fragment. */
+function isTagNameEnd(ch: string): boolean {
+  return ch === " " || ch === "\t" || ch === "\n" || ch === "\r" || ch === "/";
+}
+
+/**
+ * Text of each paragraph in a WordprocessingML (`w:`) or DrawingML (`a:`) fragment.
+ *
+ * One left-to-right pass over the tags, locating each `<` and `>` once, so the cost is linear in
+ * the size of the XML. This deliberately avoids regexes that scan ahead for a closing tag
+ * (`<w:p>[\s\S]*?</w:p>`): on crafted input with many unclosed tags those are quadratic, and a few
+ * MB of XML would hang the function.
+ */
 function paragraphsFromXml(xml: string, ns: "w" | "a"): string[] {
-  const paragraphRe = new RegExp(`<${ns}:p(?:\\s[^>]*)?>[\\s\\S]*?</${ns}:p>`, "g");
-  // Text run, tab, or line break.
-  const tokenRe =
-    ns === "w"
-      ? /<w:t(?:\s[^>]*)?>([^<]*)<\/w:t>|(<w:tab\s*\/>)|(<w:(?:br|cr)\b[^>]*\/>)/g
-      : /<a:t(?:\s[^>]*)?>([^<]*)<\/a:t>|()(<a:br\b[^>]*\/>)/g;
+  const P = `${ns}:p`;
+  const T = `${ns}:t`;
+  const BREAKS = ns === "w" ? ["w:br", "w:cr"] : ["a:br"];
 
   const paragraphs: string[] = [];
-  for (const p of xml.match(paragraphRe) ?? []) {
-    let text = "";
-    tokenRe.lastIndex = 0;
-    let m: RegExpExecArray | null;
-    while ((m = tokenRe.exec(p)) !== null) {
-      if (m[1] !== undefined) text += decodeXmlEntities(m[1]);
-      else if (m[2]) text += "\t";
-      else if (m[3]) text += "\n";
+  const open: string[] = []; // text of each enclosing paragraph (text boxes nest paragraphs)
+  let skipDepth = 0; // inside <a:fld>: slide numbers and dates
+
+  const append = (text: string) => {
+    if (open.length > 0 && skipDepth === 0) open[open.length - 1] += text;
+  };
+
+  let i = 0;
+  while (true) {
+    const lt = xml.indexOf("<", i);
+    if (lt === -1) break;
+    const gt = xml.indexOf(">", lt + 1);
+    if (gt === -1) break;
+    i = gt + 1;
+
+    const tag = xml.slice(lt + 1, gt);
+    const closing = tag.charAt(0) === "/";
+    const selfClosing = tag.charAt(tag.length - 1) === "/";
+    const nameStart = closing ? 1 : 0;
+    let nameEnd = nameStart;
+    while (nameEnd < tag.length && !isTagNameEnd(tag.charAt(nameEnd))) nameEnd++;
+    const name = tag.slice(nameStart, nameEnd);
+
+    if (closing) {
+      if (name === P && open.length > 0) {
+        const text = open.pop()!.trim();
+        if (text) paragraphs.push(text);
+      } else if (name === "a:fld" && skipDepth > 0) {
+        skipDepth--;
+      }
+    } else if (name === P) {
+      if (!selfClosing) open.push("");
+    } else if (name === T) {
+      if (selfClosing) continue;
+      // The run's text is everything up to the next tag (its </w:t>).
+      const end = xml.indexOf("<", i);
+      const stop = end === -1 ? xml.length : end;
+      append(stripInvalidXmlChars(decodeXmlEntities(xml.slice(i, stop))));
+      i = stop;
+    } else if (ns === "w" && name === "w:tab") {
+      // <w:tab/> is a tab character; <w:tab w:val=".." w:pos=".."/> (inside <w:tabs>) is a tab stop.
+      if (tag.replace(/\s+/g, "") === "w:tab/") append("\t");
+    } else if (BREAKS.includes(name)) {
+      append("\n");
+    } else if (ns === "a" && name === "a:fld" && !selfClosing) {
+      skipDepth++;
     }
-    text = text.trim();
-    if (text) paragraphs.push(text);
   }
+
   return paragraphs;
 }
 
@@ -180,8 +253,7 @@ export function docxXmlToText(xml: string): string {
 
 /** Plain text of a PowerPoint slide or notes part. Paragraphs are separated by newlines. */
 export function pptxXmlToText(xml: string): string {
-  // Drop fields (slide numbers, dates) so they don't show up as stray digits.
-  return paragraphsFromXml(xml.replace(/<a:fld\b[\s\S]*?<\/a:fld>/g, ""), "a").join("\n");
+  return paragraphsFromXml(xml, "a").join("\n");
 }
 
 export async function extractDocxText(fileBuffer: Uint8Array): Promise<string> {
