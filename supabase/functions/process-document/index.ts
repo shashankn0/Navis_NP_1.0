@@ -26,13 +26,16 @@ const MAX_CHUNKS_PER_DOCUMENT = 1500;
 const EMBED_LOG_EVERY = 5; // chunks between progress log lines
 const INSERT_BATCH_SIZE = 50;
 
+// The storage bucket is configuration, never request input: the function reads files with the
+// service-role key, so a caller-chosen bucket would let any signed-in user read any bucket.
+const documentsBucket = () => Deno.env.get("DOCUMENTS_BUCKET") || "documents";
+
 // Besides the uploader, these profile roles may (re)process any document.
 const ADMIN_ROLES = ["admin", "manager", "supervisor"];
 
 interface ProcessRequest {
   documentId: string;
   userId: string;
-  bucketName?: string;
   /** Optional overrides. Omit them to use DEFAULT_CHUNK_SIZE / DEFAULT_CHUNK_OVERLAP. */
   chunkSize?: number;
   chunkOverlap?: number;
@@ -43,6 +46,16 @@ function json(status: number, body: unknown): Response {
     status,
     headers: { ...corsHeaders, "Content-Type": "application/json" },
   });
+}
+
+/**
+ * The storage path comes from a database column. Refuse anything that is not a plain relative
+ * object key, so a tampered row cannot point the service-role download somewhere unexpected.
+ */
+function isSafeStoragePath(path: unknown): path is string {
+  if (typeof path !== "string" || path.length === 0 || path.length > 1024) return false;
+  if (path.startsWith("/") || path.includes("\\") || /[\u0000-\u001F]/.test(path)) return false;
+  return !path.split("/").some((segment) => segment === ".." || segment === "." || segment === "");
 }
 
 /** Compare secrets without leaking, through timing, how many leading characters matched. */
@@ -82,7 +95,7 @@ serve(async (req) => {
 
     // Parse request body
     const body: ProcessRequest = await req.json();
-    const { documentId, userId, bucketName = "documents" } = body;
+    const { documentId, userId } = body;
     const chunkSize = typeof body.chunkSize === "number" ? body.chunkSize : DEFAULT_CHUNK_SIZE;
     const chunkOverlap = typeof body.chunkOverlap === "number" ? body.chunkOverlap : DEFAULT_CHUNK_OVERLAP;
 
@@ -169,6 +182,16 @@ serve(async (req) => {
       });
     }
 
+    const storagePath = document.storage_path || document.file_name;
+    if (!isSafeStoragePath(storagePath)) {
+      logger.warn("Rejected unsafe storage path", { documentId });
+      await failDocument("Invalid storage path");
+      return json(400, {
+        success: false,
+        error: ErrorHandler.createError(ERROR_CODES.INVALID_PARAMS, "Invalid storage path"),
+      });
+    }
+
     logger.info("Document metadata retrieved", { fileName: document.file_name });
 
     // Update document status to processing
@@ -182,8 +205,8 @@ serve(async (req) => {
 
     // Download file from storage
     const { data: fileData, error: downloadError } = await supabase.storage
-      .from(bucketName)
-      .download(document.storage_path || document.file_name);
+      .from(documentsBucket())
+      .download(storagePath);
 
     if (downloadError || !fileData) {
       logger.error("Storage download failed", { error: downloadError });

@@ -15,9 +15,13 @@
 -- What it does:
 --   * documents / document_chunks: signed-in users can READ everything. The knowledge base is
 --     shared by design (there is no organization/tenant column anywhere in this schema).
---   * Writes to documents: only the uploader (documents.uploaded_by), or an admin / manager /
---     supervisor. Writes to document_chunks: nobody from the client; the edge functions use the
---     service-role key, which bypasses RLS.
+--   * Clients cannot INSERT or UPDATE documents or document_chunks at all. Every legitimate write
+--     goes through an edge function using the service-role key (which bypasses RLS). This matters
+--     beyond tidiness: process-document downloads whatever storage_path a documents row names,
+--     with the service-role key, so a client that could edit that column could aim the download
+--     at any object in the bucket.
+--   * DELETE on documents: only the uploader (documents.uploaded_by), or an admin / manager /
+--     supervisor.
 --   * `anon` loses all access to both tables.
 --   * The search functions are callable only by service_role (the retrieve-similar-chunks edge
 --     function, which authenticates the user itself, then queries with the service-role key).
@@ -29,8 +33,9 @@
 --   * The app calls edge functions that are NOT in this repository: list-documents,
 --     delete-document, manage-api-key, update-user-settings, and others. If one of them reads or
 --     writes `documents` with a user JWT (not the service-role key), test it after running this.
---     In particular, delete-document will now fail for users who did not upload the document,
---     unless they are admin / manager / supervisor.
+--     In particular, any such function that INSERTs or UPDATEs documents will now be denied (switch
+--     it to the service-role key), and delete-document will fail for users who did not upload the
+--     document unless they are admin / manager / supervisor.
 --   * Storage bucket policies (the `documents` bucket) are NOT changed here. Review them too.
 --   * Not run or tested against a live database by the author. Roll back with the block at the
 --     bottom if something breaks.
@@ -85,16 +90,8 @@ CREATE POLICY documents_select_authenticated ON public.documents
   FOR SELECT TO authenticated
   USING (true);
 
--- documents: write only your own rows, unless you are an admin-like user
-CREATE POLICY documents_insert_own ON public.documents
-  FOR INSERT TO authenticated
-  WITH CHECK (uploaded_by = auth.uid());
-
-CREATE POLICY documents_update_own_or_admin ON public.documents
-  FOR UPDATE TO authenticated
-  USING (uploaded_by = auth.uid() OR public.is_document_admin())
-  WITH CHECK (uploaded_by = auth.uid() OR public.is_document_admin());
-
+-- documents: no client INSERT / UPDATE policies (see header). Deleting is limited to the uploader
+-- or an admin-like user.
 CREATE POLICY documents_delete_own_or_admin ON public.documents
   FOR DELETE TO authenticated
   USING (uploaded_by = auth.uid() OR public.is_document_admin());
@@ -111,7 +108,7 @@ REVOKE ALL ON public.documents FROM anon;
 REVOKE ALL ON public.document_chunks FROM anon;
 
 REVOKE ALL ON public.documents FROM authenticated;
-GRANT SELECT, INSERT, UPDATE, DELETE ON public.documents TO authenticated;
+GRANT SELECT, DELETE ON public.documents TO authenticated;
 
 REVOKE ALL ON public.document_chunks FROM authenticated;
 GRANT SELECT ON public.document_chunks TO authenticated;
@@ -140,7 +137,7 @@ COMMIT;
 -- ==========================================================================================
 -- VERIFY (run after COMMIT)
 -- ==========================================================================================
--- 1) Policies should be exactly the five created above:
+-- 1) Policies should be exactly the three created above (two SELECT, one DELETE):
 --      SELECT tablename, policyname, roles, cmd FROM pg_policies
 --      WHERE schemaname = 'public' AND tablename IN ('documents', 'document_chunks') ORDER BY 1, 2;
 --

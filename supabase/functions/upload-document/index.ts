@@ -223,8 +223,8 @@ serve(async (req) => {
           body: JSON.stringify({
             documentId: document.id,
             userId: user.id,
-            bucketName: bucketName,
-            // No chunkSize / chunkOverlap: process-document owns the chunking defaults.
+            // No bucketName (process-document uses its configured bucket) and no
+            // chunkSize / chunkOverlap (it owns the chunking defaults).
           }),
         });
 
