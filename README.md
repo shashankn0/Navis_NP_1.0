@@ -31,12 +31,18 @@ Before you begin, ensure you have the following installed on your system:
    npm install
    ```
 
-4. **Start the development server**
+4. **Configure the environment**
+   ```bash
+   cp .env.example .env   # inside app/ ; on Windows: copy .env.example .env
+   ```
+   Open `app/.env` and fill in `REACT_APP_SUPABASE_URL` and `REACT_APP_SUPABASE_ANON_KEY` from **your own** Supabase project (Project Settings > API). The app refuses to start without them; it no longer falls back to a shared project. On Vercel, set the same two variables under Project Settings > Environment Variables.
+
+5. **Start the development server**
    ```bash
    npm start
    ```
 
-5. **Open your browser**
+6. **Open your browser**
    - The application will automatically open at `http://localhost:3000`
    - If it doesn't open automatically, navigate to the URL manually
 

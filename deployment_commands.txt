@@ -1,41 +1,56 @@
 # ==========================================
-# SUPABASE DEPLOYMENT COMMANDS
-# Run these commands in your PowerShell terminal
+# SUPABASE DEPLOYMENT COMMANDS (PowerShell)
+# Order matters. Try this on a staging / throwaway project first.
 # ==========================================
 
-# 1. Navigate to your project directory
-cd "C:\Users\shaan\Documents\.AIS_Startup\Navis\MVP1.0\NavisCopilot_FrontEnd_PR_1.0"
+# 0. Go to the repo root (the folder that contains supabase\functions)
+cd "<path to your clone of Navis_NP_1.0>"
 
-# 2. Initialize Supabase if not already done (skip if already initialized)
-# npx supabase init
+# 1. Link the CLI to YOUR Supabase project (Project Settings > General > Reference ID)
+npx supabase link --project-ref <YOUR-PROJECT-REF>
 
-# 3. Link to your Supabase project (replace with your project reference)
-# npx supabase link --project-ref fjdurojwqtqoydmqjvmk
+# 2. Database (Supabase dashboard > SQL editor), in this order:
+#    a. Documentation\supabase_setup.sql          tables, vector indexes, search functions
+#                                                 (new projects only; it creates OPEN policies for testing)
+#    b. Documentation\harden-document-access.sql  closes those policies and the search functions.
+#                                                 READ ITS HEADER FIRST: some edge functions the app calls are
+#                                                 not in this repo, so test the app afterwards.
 
-# 4. Deploy the edge function
+# 3. Deploy the three document functions.
+#    supabase\functions\_shared (the embedding module) is bundled into each one automatically.
+#    Embeddings use Supabase's built-in gte-small model: no API key and no secret to set.
+#    Optional secret: DOCUMENTS_BUCKET (defaults to "documents").
+npx supabase functions deploy upload-document
+npx supabase functions deploy process-document
 npx supabase functions deploy retrieve-similar-chunks
 
-# 5. Set your OpenAI API key (required for embeddings)
-# Replace YOUR_OPENAI_API_KEY with your actual key
-npx supabase secrets set OPENAI_API_KEY=YOUR_OPENAI_API_KEY
+# 4. Re-index documents that were embedded by the old mock (existing chunks are not searchable until you do).
+#    The service role key is a server-side secret: never commit it or put it in the browser app.
+$env:SUPABASE_URL = "https://<YOUR-PROJECT-REF>.supabase.co"
+$env:SUPABASE_SERVICE_ROLE_KEY = "<service role key: Project Settings > API>"
+node Backend\scripts\reprocess-documents.mjs          # dry run: lists the documents
+node Backend\scripts\reprocess-documents.mjs --yes    # reprocess them, one at a time
 
-# 6. Verify the function is deployed
+# 5. Verify
 npx supabase functions list
 
-# 7. Test the function locally (optional)
-# npx supabase functions serve retrieve-similar-chunks
+# Run the function tests locally (no install, Node 22.18+):
+#   node --test supabase\functions\process-document\lib\document-processor.test.ts
+#   node --test supabase\functions\process-document\lib\office-extractor.test.ts
+#   node --test supabase\functions\_shared\embedding-generator.test.ts
 
 # ==========================================
 # TROUBLESHOOTING COMMANDS
 # ==========================================
 
-# Check function logs
+# Function logs
+npx supabase functions logs process-document
 npx supabase functions logs retrieve-similar-chunks
 
-# Check edge function status
-npx supabase functions list
+# Serve locally. Supabase says the built-in embedding model works in local setups too; if `Supabase.ai`
+# is undefined, update the Supabase CLI so its Edge Runtime is v1.36.0 or newer.
+# npx supabase functions serve
 
-# Redeploy if needed
-npx supabase functions deploy retrieve-similar-chunks --no-verify-jwt
+# Do NOT redeploy with --no-verify-jwt: it switches off the gateway's token check.
 
 # ==========================================

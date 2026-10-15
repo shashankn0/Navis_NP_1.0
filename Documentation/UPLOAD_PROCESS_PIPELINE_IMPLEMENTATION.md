@@ -81,7 +81,7 @@ FormData:
 
 ### Features
 - Downloads file from Supabase Storage
-- Extracts text from files (currently supports TXT; PDF/DOCX/PPTX placeholders)
+- Extracts text from files (TXT, PDF, DOCX, PPTX; see CHUNKING_IMPROVEMENTS_SUMMARY.md for caveats)
 - Chunks text intelligently with sentence boundary detection
 - Generates embeddings for chunks and document
 - Stores chunks in `document_chunks` table
@@ -324,10 +324,7 @@ Both functions implement comprehensive error handling:
    - For DOCX: Use `mammoth` or `docx` library
    - For PPTX: Use `pptxgenjs` or similar
 
-2. **Replace mock embeddings** with actual embedding service:
-   - OpenAI embeddings API
-   - Supabase embedding functions
-   - Hugging Face transformers
+2. ~~Replace mock embeddings~~ Done: both functions now use Supabase's built-in `gte-small` model (`supabase/functions/_shared/embedding-generator.ts`). Existing documents must be re-indexed once (`Backend/scripts/reprocess-documents.mjs`).
 
 3. **Add SQL helper functions** for vector type handling if needed:
    ```sql
