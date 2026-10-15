@@ -26,6 +26,9 @@ const MAX_CHUNKS_PER_DOCUMENT = 1500;
 const EMBED_LOG_EVERY = 5; // chunks between progress log lines
 const INSERT_BATCH_SIZE = 50;
 
+// Besides the uploader, these profile roles may (re)process any document.
+const ADMIN_ROLES = ["admin", "manager", "supervisor"];
+
 interface ProcessRequest {
   documentId: string;
   userId: string;
@@ -48,6 +51,14 @@ function timingSafeEqual(a: string, b: string): boolean {
   let diff = 0;
   for (let i = 0; i < a.length; i++) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
   return diff === 0;
+}
+
+async function hasAdminRole(
+  supabase: ReturnType<typeof createClient>,
+  userId: string
+): Promise<boolean> {
+  const { data } = await supabase.from("profiles").select("role").eq("id", userId).single();
+  return !!data && ADMIN_ROLES.includes(String((data as { role: unknown }).role));
 }
 
 serve(async (req) => {
@@ -104,6 +115,7 @@ serve(async (req) => {
     // server-side caller holding the service-role key (used by scripts/reprocess-documents.mjs).
     const token = authHeader.replace(/^Bearer\s+/i, "");
     const isServiceRole = timingSafeEqual(token, supabaseServiceKey);
+    let callerId = "";
     if (!isServiceRole) {
       const {
         data: { user },
@@ -116,6 +128,7 @@ serve(async (req) => {
           error: ErrorHandler.createError(ERROR_CODES.INVALID_PARAMS, "Unauthorized"),
         });
       }
+      callerId = user.id;
     }
 
     const failDocument = async (message: string) => {
@@ -129,16 +142,8 @@ serve(async (req) => {
         .eq("id", documentId);
     };
 
-    // Update document status to processing
-    await supabase
-      .from("documents")
-      .update({
-        processing_status: "processing",
-        updated_at: new Date().toISOString(),
-      })
-      .eq("id", documentId);
-
-    // Fetch document metadata
+    // Fetch document metadata. This happens before anything is modified: the caller must be
+    // allowed to touch this specific document, not merely be signed in.
     const { data: document, error: docError } = await supabase
       .from("documents")
       .select("*")
@@ -153,7 +158,27 @@ serve(async (req) => {
       });
     }
 
+    if (!isServiceRole && document.uploaded_by !== callerId && !(await hasAdminRole(supabase, callerId))) {
+      logger.warn("Forbidden: caller does not own this document", { documentId, callerId });
+      return json(403, {
+        success: false,
+        error: ErrorHandler.createError(
+          ERROR_CODES.FORBIDDEN,
+          "You do not have permission to process this document"
+        ),
+      });
+    }
+
     logger.info("Document metadata retrieved", { fileName: document.file_name });
+
+    // Update document status to processing
+    await supabase
+      .from("documents")
+      .update({
+        processing_status: "processing",
+        updated_at: new Date().toISOString(),
+      })
+      .eq("id", documentId);
 
     // Download file from storage
     const { data: fileData, error: downloadError } = await supabase.storage
