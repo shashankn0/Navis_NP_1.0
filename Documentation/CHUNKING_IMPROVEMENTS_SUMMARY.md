@@ -78,9 +78,13 @@ No install step; Node 22.18+ runs TypeScript directly.
 node --test supabase/functions/process-document/lib/document-processor.test.ts
 node --test supabase/functions/process-document/lib/office-extractor.test.ts
 node --test supabase/functions/_shared/embedding-generator.test.ts
+
+# the real process-document handler against an in-memory fake Supabase (run from that folder)
+cd supabase/functions/process-document/test
+node --import ./register.mjs --test handler.test.mts
 ```
 
-`deno test <file>` works too. These cover the chunker, the DOCX/PPTX reader (including zip-bomb and crafted-XML cases) and the embedding wrapper (against a fake model). The `process-document` handler itself was exercised against an in-memory fake Supabase, not a real project.
+`deno test <file>` works too. These cover the chunker, the DOCX/PPTX reader (including zip-bomb and crafted-XML cases) and the embedding wrapper (against a fake model). `handler.test.mts` drives the real `process-document` handler (authentication, per-document authorization, idempotent re-indexing, failure safety, storage hardening, DOCX/PPTX end to end) against an in-memory fake Supabase. Row-level security, the storage API and the real model are faked, so it does not replace a deploy to a staging project.
 
 ## Known gaps
 

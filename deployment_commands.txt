@@ -38,6 +38,7 @@ npx supabase functions list
 #   node --test supabase\functions\process-document\lib\document-processor.test.ts
 #   node --test supabase\functions\process-document\lib\office-extractor.test.ts
 #   node --test supabase\functions\_shared\embedding-generator.test.ts
+#   cd supabase\functions\process-document\test; node --import ./register.mjs --test handler.test.mts
 
 # ==========================================
 # TROUBLESHOOTING COMMANDS
