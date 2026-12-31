@@ -1,12 +1,6 @@
-// Text embeddings for document search.
-//
-// Uses the `gte-small` model that ships with the Supabase Edge Runtime (`Supabase.ai`). It runs
-// on the function's own CPU: no API key, no per-token cost, 384 dimensions, which matches the
-// `vector(384)` columns on documents / document_chunks.
-//
-// Chunks stored and queries searched MUST come from the same model. If you change
-// EMBEDDING_MODEL / EMBEDDING_DIMENSIONS, change the column type and re-embed every document
-// (Backend/scripts/reprocess-documents.mjs).
+// Supabase gte-small runs on the function CPU and matches the vector(384) columns
+// Re-embed stored documents after a model change so queries use compatible vectors
+// Update the vector column types if the dimensions change
 
 export const EMBEDDING_MODEL = "gte-small";
 export const EMBEDDING_DIMENSIONS = 384;
@@ -32,13 +26,12 @@ function getSession(): EmbeddingSession {
   return session;
 }
 
-/** Test hook: drop the cached model session so a test can install a different one. */
+/** Reset the cached session so tests can swap models */
 export function resetEmbeddingSessionForTests(): void {
   session = null;
 }
 
 export class EmbeddingGenerator {
-  /** Embed one piece of text as a unit-length vector of EMBEDDING_DIMENSIONS numbers. */
   static async generateEmbedding(text: string): Promise<number[]> {
     if (typeof text !== "string" || text.trim().length === 0) {
       throw new Error("Cannot embed empty text");
@@ -58,7 +51,7 @@ export class EmbeddingGenerator {
     return embedding;
   }
 
-  /** Embed several texts, one at a time (the model runs on the function's CPU). */
+  /** Embed sequentially: the model runs on the function CPU */
   static async generateEmbeddingsBatch(texts: string[]): Promise<number[][]> {
     const embeddings: number[][] = [];
     for (const text of texts) {
@@ -67,7 +60,6 @@ export class EmbeddingGenerator {
     return embeddings;
   }
 
-  /** Average several embeddings into one unit-length vector (e.g. a whole-document embedding). */
   static meanEmbedding(embeddings: number[][]): number[] {
     if (embeddings.length === 0) {
       throw new Error("Cannot average zero embeddings");

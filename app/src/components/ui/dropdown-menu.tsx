@@ -55,6 +55,7 @@ function DropdownMenuTrigger({ children, className, asChild = false, ...props }:
 
   return (
     <button
+      type="button"
       className={cn("outline-none", className)}
       onClick={handleClick}
       aria-expanded={open}

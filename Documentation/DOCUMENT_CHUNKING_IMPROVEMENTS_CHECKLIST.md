@@ -1,6 +1,6 @@
 # Document chunking checklist
 
-Status of the chunking and indexing work. How the pipeline behaves is described in [CHUNKING_IMPROVEMENTS_SUMMARY.md](CHUNKING_IMPROVEMENTS_SUMMARY.md).
+Status of the chunking and indexing work. How the pipeline behaves is defined in `supabase/functions/process-document/lib/document-processor.ts`.
 
 An earlier version of this checklist aimed for "2-3 chunks per document". Nothing implemented that target (the request options for it were never read), and for documents of any real length it would give chunks far larger than a useful search result, so it was dropped.
 

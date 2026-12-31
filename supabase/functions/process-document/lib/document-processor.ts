@@ -2,11 +2,7 @@
 
 import { extractDocxText, extractPptxText } from "./office-extractor.ts";
 
-/**
- * Chunking defaults. ~900 characters is roughly 200 tokens: small enough that a retrieved chunk
- * is a focused passage an agent can read mid-call, large enough to hold a complete policy step
- * or FAQ answer. These are starting points; tune them against a retrieval eval set.
- */
+/** Around 900 characters gives agents a focused passage that can hold a full policy step */
 export const DEFAULT_CHUNK_SIZE = 900;
 export const DEFAULT_CHUNK_OVERLAP = 100;
 
@@ -154,22 +150,10 @@ export class DocumentProcessor {
   }
 
   /**
-   * Split text into overlapping chunks for embedding.
+   * Split text into overlapping chunks for embedding
    *
-   * Break priority when a chunk is full: paragraph -> sentence -> line -> whitespace -> hard cut.
-   * Each chunk after the first repeats about `chunkOverlap` characters of the previous chunk's
-   * tail, starting at a paragraph or sentence boundary when one is close enough (the overlap may
-   * stretch to 1.5x for that), otherwise at a word boundary.
-   *
-   * Guarantees (covered by document-processor.test.ts):
-   * - `content === cleanedText.slice(startIndex, endIndex)`; offsets index into `cleanText(text)`,
-   *   which is what process-document stores in `documents.content_text`.
-   * - `index` is sequential from 0; chunk starts are strictly increasing.
-   * - No gaps: every character of the cleaned text lands in at least one chunk.
-   * - Chunks are trimmed (no leading/trailing whitespace) and never split a surrogate pair.
-   * - `chunkSize` is a soft limit. A chunk may run long by the break-point tolerance
-   *   (FORWARD_TOLERANCE) and by up to TAIL_ABSORB_RATIO of `chunkSize` when a short tail is
-   *   absorbed instead of emitting a near-duplicate final chunk.
+   * Offsets refer to cleaned text, which process-document stores as content_text
+   * The size limit allows nearby breaks and short tails to avoid near-duplicate chunks
    */
   static chunkText(
     text: string,
@@ -182,7 +166,7 @@ export class DocumentProcessor {
 
     const size = Number.isFinite(chunkSize) ? Math.max(MIN_CHUNK_SIZE, Math.floor(chunkSize)) : DEFAULT_CHUNK_SIZE;
     const requestedOverlap = Number.isFinite(chunkOverlap) ? Math.floor(chunkOverlap) : DEFAULT_CHUNK_OVERLAP;
-    // Overlap above half the chunk size would make chunks mostly duplicates.
+    // Cap overlap at half the chunk size to avoid near-duplicate chunks
     const overlap = Math.min(Math.max(0, requestedOverlap), Math.floor(size / 2));
 
     return this.chunkByBoundaries(this.cleanText(text), size, overlap);
@@ -198,7 +182,7 @@ export class DocumentProcessor {
 
       if (end < text.length) {
         end = this.findBestBreakPoint(text, start, end, maxChars);
-        // A tiny remainder would become a final chunk that is almost entirely overlap; absorb it.
+        // Absorb short tails to avoid emitting a chunk made mostly of overlap
         if (text.length - end <= tailAbsorbChars) {
           end = text.length;
         }
@@ -220,7 +204,6 @@ export class DocumentProcessor {
 
       let next = this.skipWhitespace(text, this.findOverlapStart(text, start, end, overlapChars, maxChars));
       if (next <= start) {
-        // Defensive: always move forward.
         next = this.skipWhitespace(text, end);
       }
       start = next;
@@ -230,9 +213,7 @@ export class DocumentProcessor {
   }
 
   /**
-   * Choose where a chunk ends. `target` is `start + maxChars`; we search backwards from it
-   * (and a little past it) for the best natural boundary.
-   * Returns an exclusive end offset in (start, target + FORWARD_TOLERANCE].
+   * Allow a small forward search to preserve nearby breaks
    */
   private static findBestBreakPoint(
     text: string,
@@ -243,17 +224,15 @@ export class DocumentProcessor {
     const winStart = Math.max(start, target - Math.floor(maxChars * 0.4));
     const winEnd = Math.min(text.length, target + FORWARD_TOLERANCE);
     const window = text.slice(winStart, winEnd);
-    // Paragraph / sentence / line breaks are only used if they leave a reasonably full chunk.
+    // Prefer natural breaks only when they leave a reasonably full chunk
     const minEnd = start + Math.floor(maxChars * 0.5);
 
-    // 1) Paragraph break.
     const paraIdx = window.lastIndexOf("\n\n");
     if (paraIdx !== -1) {
       const abs = winStart + paraIdx + 2;
       if (abs >= minEnd) return this.avoidSplittingSurrogate(text, abs);
     }
 
-    // 2) Sentence end: . ! ? (plus closing quotes/brackets) followed by whitespace.
     const sentenceRe = /[.!?]["')\]]*\s+/g;
     let lastSentenceEnd = -1;
     let match: RegExpExecArray | null;
@@ -262,31 +241,26 @@ export class DocumentProcessor {
     }
     if (lastSentenceEnd >= minEnd) return this.avoidSplittingSurrogate(text, lastSentenceEnd);
 
-    // 3) Line break (bullet lists, FAQs without terminal punctuation).
     const lineIdx = window.lastIndexOf("\n");
     if (lineIdx !== -1) {
       const abs = winStart + lineIdx + 1;
       if (abs >= minEnd) return this.avoidSplittingSurrogate(text, abs);
     }
 
-    // 4) Any whitespace at or before the target.
     for (let i = Math.min(target, text.length) - 1; i >= winStart && i > start + MIN_CHUNK_PROGRESS; i--) {
       if (this.isWhitespace(text.charAt(i))) {
         return i + 1;
       }
     }
 
-    // 5) Hard cut (no whitespace nearby, e.g. a very long URL). Never split a surrogate pair.
+    // Use a surrogate-safe cut when there is no whitespace nearby
     return this.avoidSplittingSurrogate(text, Math.max(target, start + MIN_CHUNK_PROGRESS));
   }
 
   /**
-   * Choose where the next chunk starts so it repeats the tail of the previous chunk.
+   * Choose where the next chunk starts so it repeats the tail of the previous chunk
    *
-   * Preference order: a paragraph start, then a sentence start (whichever lies closest to
-   * `overlap` characters before `end`, within [MIN_OVERLAP_RATIO, MAX_OVERLAP_STRETCH] x overlap),
-   * then a word start at most `overlap` characters back, then a plain cut for unbreakable text.
-   * Returns an offset in (start, end].
+   * Stretch overlap within the configured bounds to start at a natural text boundary
    */
   private static findOverlapStart(
     text: string,
@@ -305,7 +279,7 @@ export class DocumentProcessor {
     const nearest = end - Math.ceil(overlap * MIN_OVERLAP_RATIO);
 
     if (farthest <= nearest) {
-      // Scan a few characters before the window so a terminator just outside it still counts.
+      // Scan before the window to include a sentence terminator just outside it
       const scanFrom = Math.max(start, farthest - 4);
       const window = text.slice(scanFrom, nearest + 1);
 
@@ -336,9 +310,7 @@ export class DocumentProcessor {
   }
 
   /**
-   * If `idx` is not preceded by whitespace, move forward (up to 80 chars, never past `limit`)
-   * to the next word start. If there is none (e.g. a long URL), keep `idx` rather than
-   * skipping text.
+   * Keep the original offset if there is no nearby word boundary: long URLs must stay covered
    */
   private static snapStartForward(text: string, idx: number, limit: number): number {
     if (idx <= 0) return 0;
@@ -366,7 +338,6 @@ export class DocumentProcessor {
     return /\s/.test(ch);
   }
 
-  /** An end offset must not fall between the two halves of a surrogate pair. */
   private static avoidSplittingSurrogate(text: string, end: number): number {
     if (end > 0 && end < text.length) {
       const prev = text.charCodeAt(end - 1);
@@ -375,7 +346,6 @@ export class DocumentProcessor {
     return end;
   }
 
-  /** A start offset must not point at the low half of a surrogate pair. */
   private static avoidSplittingSurrogateStart(text: string, start: number): number {
     if (start > 0 && start < text.length) {
       const cur = text.charCodeAt(start);

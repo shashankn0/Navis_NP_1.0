@@ -81,7 +81,7 @@ FormData:
 
 ### Features
 - Downloads file from Supabase Storage
-- Extracts text from files (TXT, PDF, DOCX, PPTX; see CHUNKING_IMPROVEMENTS_SUMMARY.md for caveats)
+- Extracts text from files (TXT, PDF, DOCX, PPTX; PDF extraction has not been tested on real files)
 - Chunks text intelligently with sentence boundary detection
 - Generates embeddings for chunks and document
 - Stores chunks in `document_chunks` table
@@ -354,9 +354,7 @@ Both functions implement comprehensive error handling:
 
 ## Testing
 
-Use the provided test files:
-- `test-document-processing.html` - Interactive web-based testing
-- `test-document-processing.js` - Automated Node.js testing
+Run the function tests listed in [DEPLOYMENT.md](DEPLOYMENT.md).
 
 ## Troubleshooting
 

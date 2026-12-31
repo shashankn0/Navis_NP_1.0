@@ -3,37 +3,48 @@
 // expect(element).toHaveTextContent(/react/i)
 // learn more: https://github.com/testing-library/jest-dom
 import '@testing-library/jest-dom';
+import { TextDecoder, TextEncoder } from 'util';
+
+// React Router v7 needs text codecs at import time and jsdom lacks them
+Object.assign(global, { TextEncoder, TextDecoder });
 
 // Only set up browser-specific mocks if we're in a browser-like environment
 if (typeof window !== 'undefined') {
+  // Use plain implementations: CRA resets Jest mocks before each test
+  const noop = () => {};
+
   // Mock window.matchMedia for theme testing
   Object.defineProperty(window, 'matchMedia', {
     writable: true,
-    value: jest.fn().mockImplementation(query => ({
+    value: (query: string) => ({
       matches: false,
       media: query,
       onchange: null,
-      addListener: jest.fn(), // deprecated
-      removeListener: jest.fn(), // deprecated
-      addEventListener: jest.fn(),
-      removeEventListener: jest.fn(),
-      dispatchEvent: jest.fn(),
-    })),
+      addListener: noop, // deprecated
+      removeListener: noop, // deprecated
+      addEventListener: noop,
+      removeEventListener: noop,
+      dispatchEvent: () => false,
+    }),
   });
 
   // Mock ResizeObserver
-  global.ResizeObserver = jest.fn().mockImplementation(() => ({
-    observe: jest.fn(),
-    unobserve: jest.fn(),
-    disconnect: jest.fn(),
-  }));
+  global.ResizeObserver = class {
+    observe = noop;
+    unobserve = noop;
+    disconnect = noop;
+  };
 
   // Mock IntersectionObserver
-  global.IntersectionObserver = jest.fn().mockImplementation(() => ({
-    observe: jest.fn(),
-    unobserve: jest.fn(),
-    disconnect: jest.fn(),
-  }));
+  global.IntersectionObserver = class {
+    root = null;
+    rootMargin = '';
+    thresholds = [];
+    observe = noop;
+    unobserve = noop;
+    disconnect = noop;
+    takeRecords = () => [];
+  };
 }
 
 // Suppress console warnings during tests

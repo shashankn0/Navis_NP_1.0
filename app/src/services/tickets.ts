@@ -461,9 +461,8 @@ export const ticketAPI = {
   },
 
   /**
-   * Helper function to get ticket statistics.
-   * Uses head-only COUNT queries (no rows are transferred) instead of downloading every ticket.
-   * `byPriority` always lists all four priorities, including those with zero tickets.
+   * Count without transferring ticket rows
+   * Include all four priorities even when their counts are zero
    */
   async getTicketStats(): Promise<{
     total: number;

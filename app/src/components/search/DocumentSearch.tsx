@@ -293,11 +293,15 @@ const SearchResultCard: React.FC<SearchResultCardProps> = ({ result, query, onCl
 
       {/* Content Preview */}
       <div className="text-sm text-gray-700 leading-relaxed">
-        <div 
-          dangerouslySetInnerHTML={{ 
-            __html: highlightSearchTerms(truncateContent(result.content, 300), query) 
-          }}
-        />
+        <div>
+          {highlightSearchTerms(truncateContent(result.content, 300), query).map((part, index) =>
+            part.highlight ? (
+              <mark key={index} className="search-highlight">{part.text}</mark>
+            ) : (
+              <React.Fragment key={index}>{part.text}</React.Fragment>
+            )
+          )}
+        </div>
       </div>
 
       {/* Metadata */}

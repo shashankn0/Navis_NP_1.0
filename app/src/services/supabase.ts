@@ -3,8 +3,7 @@ import { createClient } from '@supabase/supabase-js';
 const supabaseUrl = process.env.REACT_APP_SUPABASE_URL;
 const supabaseAnonKey = process.env.REACT_APP_SUPABASE_ANON_KEY;
 
-// No fallbacks on purpose. A hardcoded default meant a fresh clone with no .env silently used the
-// shared production project, so a local `npm start` could create users and edit real data.
+// Require explicit Supabase configuration: local runs must not default to the shared project
 if (!supabaseUrl || !supabaseAnonKey) {
   throw new Error(
     'Missing Supabase configuration: set REACT_APP_SUPABASE_URL and REACT_APP_SUPABASE_ANON_KEY. ' +
@@ -60,8 +59,9 @@ export const authAPI = {
     password: string;
     fullName: string;
     phone?: string;
-    role: 'agent' | 'supervisor' | 'admin';
   }): Promise<LoginResponse> {
+    // Always sign up as agent: only the service role or SQL editor can change roles, see Documentation/lock-profile-roles.sql
+    const role = 'agent' as const;
     console.log('🔑 Creating new account for:', userData.email);
     
     try {
@@ -72,8 +72,7 @@ export const authAPI = {
         options: {
           data: {
             full_name: userData.fullName,
-            phone: userData.phone || '',
-            role: userData.role
+            phone: userData.phone || ''
           }
         }
       });
@@ -110,7 +109,7 @@ export const authAPI = {
             id: signUpData.user.id,
             email: signUpData.user.email!,
             name: userData.fullName,
-            role: userData.role,
+            role,
             phone: userData.phone || null,
             avatar: null,
             created_at: new Date().toISOString(),
@@ -134,7 +133,7 @@ export const authAPI = {
               id: signUpData.user.id,
               email: signUpData.user.email!,
               name: userData.fullName,
-              role: userData.role,
+              role,
               phone: userData.phone,
               avatar: signUpData.user.user_metadata?.avatar || null
             },
@@ -155,7 +154,7 @@ export const authAPI = {
               id: signUpData.user.id,
               email: signUpData.user.email!,
               name: userData.fullName,
-              role: userData.role,
+              role,
               phone: userData.phone,
               avatar: signUpData.user.user_metadata?.avatar || null
             },
@@ -201,103 +200,42 @@ export const authAPI = {
 
     console.log('✅ Auth successful for user:', authData.user.email);
 
-    // Get or create user profile - WITH BETTER ERROR HANDLING
-    let profile = null;
-    try {
-      const { data: existingProfile, error: profileError } = await supabase
+    // Fail sign-in on profile errors: a fallback profile would hide database failures
+    const failProfile = async (message: string): Promise<never> => {
+      await supabase.auth.signOut(); // best effort: we throw our own, more useful, error either way
+      throw new Error(message);
+    };
+
+    let profile: any = null;
+    const { data: existingProfile, error: profileError } = await supabase
+      .from('profiles')
+      .select('id, role, full_name, phone_number, email')
+      .eq('id', authData.user.id)
+      .single();
+
+    if (profileError && profileError.code === 'PGRST116') {
+      const { data: newProfile, error: createError } = await supabase
         .from('profiles')
-        .select('id, role, full_name, phone_number, email')
-        .eq('id', authData.user.id)
+        .insert({
+          id: authData.user.id,
+          email: authData.user.email!,
+          full_name: authData.user.user_metadata?.full_name || authData.user.email,
+          role: 'agent',
+          status: 'offline'
+        })
+        .select()
         .single();
 
-      if (profileError && profileError.code === 'PGRST116') {
-        // Profile doesn't exist, try to create it
-        console.log('📝 Creating profile for new user');
-        
-        try {
-          const { data: newProfile, error: createError } = await supabase
-            .from('profiles')
-            .insert({
-              id: authData.user.id,
-              email: authData.user.email!,
-              full_name: authData.user.user_metadata?.full_name || 'Test User',
-              role: 'agent',
-              status: 'offline'
-            })
-            .select()
-            .single();
-
-          if (createError) {
-            console.error('❌ Profile creation error:', createError);
-            
-            // Handle RLS infinite recursion error gracefully
-            if (createError.message?.includes('infinite recursion')) {
-              console.warn('⚠️ RLS policy issue detected - using fallback profile');
-              profile = {
-                id: authData.user.id,
-                full_name: authData.user.user_metadata?.full_name || 'Test User',
-                role: 'agent',
-                phone_number: null,
-                email: authData.user.email
-              };
-            } else {
-              // For other errors, still proceed with fallback
-              console.warn('⚠️ Profile creation failed, using fallback profile');
-              profile = {
-                id: authData.user.id,
-                full_name: authData.user.user_metadata?.full_name || 'Test User',
-                role: 'agent',
-                phone_number: null,
-                email: authData.user.email
-              };
-            }
-          } else {
-            profile = newProfile;
-            console.log('✅ Profile created:', profile);
-          }
-        } catch (insertError) {
-          console.error('❌ Profile insert failed:', insertError);
-          // Use fallback profile
-          profile = {
-            id: authData.user.id,
-            full_name: authData.user.user_metadata?.full_name || 'Test User',
-            role: 'agent',
-            phone_number: null,
-            email: authData.user.email
-          };
-        }
-      } else if (profileError) {
-        console.error('❌ Profile fetch error:', profileError);
-        
-        // Handle RLS infinite recursion error
-        if (profileError.message?.includes('infinite recursion')) {
-          console.warn('⚠️ RLS policy issue detected - using fallback profile');
-          profile = {
-            id: authData.user.id,
-            full_name: authData.user.user_metadata?.full_name || 'Test User',
-            role: 'agent',
-            phone_number: null,
-            email: authData.user.email
-          };
-        } else {
-          throw new Error(`Profile access failed: ${profileError.message}`);
-        }
-      } else {
-        profile = existingProfile;
-        console.log('✅ Profile found:', profile);
+      if (createError) {
+        console.error('❌ Profile creation error:', createError);
+        return failProfile(`Could not create your profile: ${createError.message}`);
       }
-    } catch (profileAccessError: any) {
-      console.error('❌ Profile access error:', profileAccessError);
-      
-      // Use fallback profile for any profile-related errors
-      console.warn('⚠️ Using fallback profile due to database issues');
-      profile = {
-        id: authData.user.id,
-        full_name: authData.user.user_metadata?.full_name || 'Test User',
-        role: 'agent',
-        phone_number: null,
-        email: authData.user.email
-      };
+      profile = newProfile;
+    } else if (profileError) {
+      console.error('❌ Profile fetch error:', profileError);
+      return failProfile(`Could not load your profile: ${profileError.message}`);
+    } else {
+      profile = existingProfile;
     }
 
     // Return the response in the expected format
@@ -322,6 +260,41 @@ export const authAPI = {
 
     console.log('✅ Login response prepared:', response.user);
     return response;
+  },
+
+  /** Restore the Supabase session and load the role from the database
+   * Sign out and throw if the profile cannot be loaded
+   */
+  async restoreSession(): Promise<{ user: User; accessToken: string } | null> {
+    const { data: { session }, error: sessionError } = await supabase.auth.getSession();
+    if (sessionError) {
+      throw new Error(`Could not restore your session: ${sessionError.message}`);
+    }
+    if (!session) return null;
+
+    const { data: profile, error: profileError } = await supabase
+      .from('profiles')
+      .select('id, role, full_name, phone_number, email')
+      .eq('id', session.user.id)
+      .single();
+
+    if (profileError) {
+      console.error('❌ Profile fetch error while restoring session:', profileError);
+      await supabase.auth.signOut(); // best effort: we throw our own, more useful, error either way
+      throw new Error(`Could not load your profile: ${profileError.message}`);
+    }
+
+    return {
+      accessToken: session.access_token,
+      user: {
+        id: session.user.id,
+        email: session.user.email!,
+        name: profile?.full_name || session.user.user_metadata?.full_name || 'User',
+        role: (profile?.role as 'agent' | 'supervisor' | 'admin') || 'agent',
+        phone: profile?.phone_number,
+        avatar: session.user.user_metadata?.avatar_url
+      }
+    };
   },
 
   /**

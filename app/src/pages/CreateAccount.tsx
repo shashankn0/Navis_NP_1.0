@@ -16,8 +16,7 @@ export default function CreateAccount() {
     email: '',
     phone: '',
     password: '',
-    confirmPassword: '',
-    role: 'agent' as 'agent' | 'supervisor' | 'admin'
+    confirmPassword: ''
   });
   
   // UI state management
@@ -111,8 +110,7 @@ export default function CreateAccount() {
         email: formData.email,
         password: formData.password,
         fullName: formData.fullName,
-        phone: formData.phone,
-        role: formData.role
+        phone: formData.phone
       });
       
       if (result.error) {
@@ -221,24 +219,6 @@ export default function CreateAccount() {
             {errors.phone && (
               <p className="text-sm text-red-600">{errors.phone}</p>
             )}
-          </div>
-
-          {/* Role Selection */}
-          <div className="space-y-1">
-            <label htmlFor="role" className="block text-sm font-medium text-gray-700 dark:text-gray-300">
-              Role
-            </label>
-            <select
-              id="role"
-              value={formData.role}
-              onChange={(e) => handleInputChange('role', e.target.value)}
-              className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:text-white"
-              disabled={isLoading}
-            >
-              <option value="agent">Agent</option>
-              <option value="supervisor">Supervisor</option>
-              <option value="admin">Administrator</option>
-            </select>
           </div>
 
           {/* Password */}

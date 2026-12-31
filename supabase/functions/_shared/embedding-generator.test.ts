@@ -1,7 +1,4 @@
-// Tests for the embedding wrapper, using a fake `Supabase.ai.Session`. Run from this folder:
-//   node --test embedding-generator.test.ts      (Node 22.18+ / 24)
-//   deno test embedding-generator.test.ts
-
+// Run: node --test supabase/functions/_shared/embedding-generator.test.ts (Node 22.18+)
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
@@ -12,7 +9,7 @@ import {
 
 const g = globalThis as { Supabase?: unknown };
 
-/** A fake model: a unit vector pointing along axis (text length % dims). */
+/** Pick a deterministic unit-vector axis from the input length */
 function installFakeSession(opts: { dims?: number; value?: number } = {}) {
   resetEmbeddingSessionForTests();
   const calls: Array<{ input: string; options: unknown }> = [];

@@ -1,5 +1,4 @@
-// Test-only helper: builds small ZIP archives in memory (stored or deflated entries), so tests can
-// create .docx / .pptx fixtures without committing binary files.
+// Build ZIP fixtures in memory to avoid checking in binary files
 
 const CRC_TABLE = (() => {
   const table = new Uint32Array(256);

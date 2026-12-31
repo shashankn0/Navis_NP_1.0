@@ -1,5 +1,4 @@
-// services/supabase.ts must never fall back to a hardcoded project: without configuration it has
-// to fail loudly instead of silently talking to someone's production database.
+// Missing configuration must fail before the app can reach a shared project
 
 export {}; // makes this file a module (isolatedModules)
 

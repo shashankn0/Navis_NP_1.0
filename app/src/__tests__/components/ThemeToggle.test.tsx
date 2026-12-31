@@ -1,5 +1,6 @@
 import React from 'react';
 import { render, screen, fireEvent } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { ThemeToggle } from '../../components/ThemeToggle';
 
 // Mock the useTheme hook
@@ -13,81 +14,69 @@ describe('ThemeToggle Component', () => {
   const mockToggleTheme = jest.fn();
   const mockSetTheme = jest.fn();
 
+  const useThemeState = (theme: string, resolvedTheme: 'light' | 'dark' = 'light') =>
+    mockUseTheme.mockReturnValue({
+      theme,
+      resolvedTheme,
+      toggleTheme: mockToggleTheme,
+      setTheme: mockSetTheme,
+      systemTheme: 'light',
+    });
+
   beforeEach(() => {
     jest.clearAllMocks();
   });
 
-  it('should render with light theme', () => {
-    mockUseTheme.mockReturnValue({
-      theme: 'light',
-      resolvedTheme: 'light',
-      toggleTheme: mockToggleTheme,
-      setTheme: mockSetTheme,
-      systemTheme: 'light',
-    });
+  it.each([
+    ['light', 'light'],
+    ['dark', 'dark'],
+    ['system', 'light'],
+  ] as const)('should render the trigger with the %s theme', (theme, resolved) => {
+    useThemeState(theme, resolved);
 
     render(<ThemeToggle />);
 
     expect(screen.getByRole('button')).toBeInTheDocument();
     expect(screen.getByLabelText(/toggle theme/i)).toBeInTheDocument();
+    expect(screen.queryByText('Light')).not.toBeInTheDocument();
   });
 
-  it('should render with dark theme', () => {
-    mockUseTheme.mockReturnValue({
-      theme: 'dark',
-      resolvedTheme: 'dark',
-      toggleTheme: mockToggleTheme,
-      setTheme: mockSetTheme,
-      systemTheme: 'light',
-    });
-
+  it('should open the menu with the three themes when the button is clicked', () => {
+    useThemeState('light');
     render(<ThemeToggle />);
 
-    expect(screen.getByRole('button')).toBeInTheDocument();
-    expect(screen.getByLabelText(/toggle theme/i)).toBeInTheDocument();
+    fireEvent.click(screen.getByLabelText(/toggle theme/i));
+
+    expect(screen.getByText('Light')).toBeInTheDocument();
+    expect(screen.getByText('Dark')).toBeInTheDocument();
+    expect(screen.getByText('System')).toBeInTheDocument();
+    expect(screen.getByLabelText(/toggle theme/i)).toHaveAttribute('aria-expanded', 'true');
   });
 
-  it('should call toggleTheme when button is clicked', () => {
-    mockUseTheme.mockReturnValue({
-      theme: 'light',
-      resolvedTheme: 'light',
-      toggleTheme: mockToggleTheme,
-      setTheme: mockSetTheme,
-      systemTheme: 'light',
-    });
-
+  it('should call setTheme with the chosen theme and close the menu', () => {
+    useThemeState('light');
     render(<ThemeToggle />);
 
-    const button = screen.getByRole('button');
-    fireEvent.click(button);
+    fireEvent.click(screen.getByLabelText(/toggle theme/i));
+    fireEvent.click(screen.getByText('Dark'));
 
-    expect(mockToggleTheme).toHaveBeenCalledTimes(1);
+    expect(mockSetTheme).toHaveBeenCalledTimes(1);
+    expect(mockSetTheme).toHaveBeenCalledWith('dark');
+    expect(screen.queryByText('Dark')).not.toBeInTheDocument();
   });
 
-  it('should render with system theme', () => {
-    mockUseTheme.mockReturnValue({
-      theme: 'system',
-      resolvedTheme: 'light',
-      toggleTheme: mockToggleTheme,
-      setTheme: mockSetTheme,
-      systemTheme: 'light',
-    });
-
+  it('should mark only the current theme with a check', () => {
+    useThemeState('system');
     render(<ThemeToggle />);
 
-    expect(screen.getByRole('button')).toBeInTheDocument();
-    expect(screen.getByLabelText(/toggle theme/i)).toBeInTheDocument();
+    fireEvent.click(screen.getByLabelText(/toggle theme/i));
+
+    expect(screen.getAllByText('✓')).toHaveLength(1);
+    expect(screen.getByRole('button', { name: /^System/ })).toHaveTextContent('✓');
   });
 
   it('should have proper accessibility attributes', () => {
-    mockUseTheme.mockReturnValue({
-      theme: 'light',
-      resolvedTheme: 'light',
-      toggleTheme: mockToggleTheme,
-      setTheme: mockSetTheme,
-      systemTheme: 'light',
-    });
-
+    useThemeState('light');
     render(<ThemeToggle />);
 
     const button = screen.getByRole('button');
@@ -95,25 +84,14 @@ describe('ThemeToggle Component', () => {
     expect(button).toHaveAttribute('type', 'button');
   });
 
-  it('should handle keyboard interactions', () => {
-    mockUseTheme.mockReturnValue({
-      theme: 'light',
-      resolvedTheme: 'light',
-      toggleTheme: mockToggleTheme,
-      setTheme: mockSetTheme,
-      systemTheme: 'light',
-    });
-
+  it('should open the menu from the keyboard', () => {
+    useThemeState('light');
     render(<ThemeToggle />);
 
-    const button = screen.getByRole('button');
-    
-    // Test Enter key
-    fireEvent.keyDown(button, { key: 'Enter', code: 'Enter' });
-    expect(mockToggleTheme).toHaveBeenCalledTimes(1);
+    // Use Enter to exercise keyboard activation through user-event v13
+    screen.getByLabelText(/toggle theme/i).focus();
+    userEvent.keyboard('{enter}');
 
-    // Test Space key
-    fireEvent.keyDown(button, { key: ' ', code: 'Space' });
-    expect(mockToggleTheme).toHaveBeenCalledTimes(2);
+    expect(screen.getByText('Dark')).toBeInTheDocument();
   });
-}); 
+});

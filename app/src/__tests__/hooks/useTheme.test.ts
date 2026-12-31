@@ -52,19 +52,20 @@ describe('useTheme Hook', () => {
 
     expect(result.current.theme).toBe('system');
 
-    act(() => {
-      result.current.toggleTheme();
-    });
-
-    expect(result.current.theme).toBe('light');
-    expect(localStorageMock.setItem).toHaveBeenCalledWith('navis-theme', 'light');
-
+    // The mocked system theme is light, so the first toggle selects dark
     act(() => {
       result.current.toggleTheme();
     });
 
     expect(result.current.theme).toBe('dark');
     expect(localStorageMock.setItem).toHaveBeenCalledWith('navis-theme', 'dark');
+
+    act(() => {
+      result.current.toggleTheme();
+    });
+
+    expect(result.current.theme).toBe('light');
+    expect(localStorageMock.setItem).toHaveBeenCalledWith('navis-theme', 'light');
   });
 
   it('should set theme directly', () => {

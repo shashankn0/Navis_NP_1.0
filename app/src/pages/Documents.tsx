@@ -45,20 +45,6 @@ const formatDate = (dateInput: string | Date) => {
   }
 };
 
-// Helper function to get access token from localStorage
-const getAccessToken = () => {
-  try {
-    const storedTokens = localStorage.getItem('navis-auth-tokens');
-    if (storedTokens) {
-      const tokens = JSON.parse(storedTokens);
-      return tokens.access_token;
-    }
-  } catch (error) {
-    console.error('Error getting access token:', error);
-  }
-  return null;
-};
-
 // Document interfaces for type safety
 interface Document {
   id: string;
@@ -96,6 +82,8 @@ interface UploadResult {
   success: boolean;
   document?: Document;
   error?: string;
+  /** The upload succeeded and indexing failed */
+  warning?: string;
 }
 
 interface DocumentListResponse {
@@ -506,7 +494,11 @@ const formatFileSize = (bytes: number) => {
 };
 
 export default function Documents() {
-  const { user } = useAuth();
+  const { user, accessToken } = useAuth();
+  // Read the token through a ref so ongoing uploads can use a refreshed token
+  const accessTokenRef = useRef(accessToken);
+  accessTokenRef.current = accessToken;
+  const getAccessToken = useCallback(() => accessTokenRef.current, []);
   const [documents, setDocuments] = useState<Document[]>([]);
   const [filteredDocuments, setFilteredDocuments] = useState<Document[]>([]);
   const [ticketDocuments, setTicketDocuments] = useState(mockTicketDocuments);
@@ -539,7 +531,7 @@ export default function Documents() {
       'Authorization': `Bearer ${getAccessToken()}`,
       'Content-Type': 'application/json'
     };
-  }, []);
+  }, [getAccessToken]);
 
   // Fetch documents from backend
   const fetchDocuments = useCallback(async (options: {
@@ -650,7 +642,7 @@ export default function Documents() {
         };
         
         console.log('Upload successful, normalized document:', normalizedDocument);
-        return { success: true, document: normalizedDocument };
+        return { success: true, document: normalizedDocument, warning: data.warning || undefined };
       } else {
         throw new Error(data.error || 'Upload failed');
       }
@@ -865,15 +857,19 @@ export default function Documents() {
           const documentWithProcessing: Document = {
             ...result.document,
             processing: {
-              status: 'pending',
+              status: result.warning ? 'failed' : 'pending',
               progress: 0,
               jobType: 'indexing'
             }
           };
-          
+
           setDocuments(prev => [documentWithProcessing, ...prev]);
           setFilteredDocuments(prev => [documentWithProcessing, ...prev]);
-          toast.success(`${file.name} uploaded successfully. Processing will start automatically.`);
+          if (result.warning) {
+            toast.warning(`${file.name} uploaded, but: ${result.warning}`);
+          } else {
+            toast.success(`${file.name} uploaded successfully. Processing will start automatically.`);
+          }
           
           // Note: Processing is now triggered automatically by upload-document edge function
           // No need to call process-document from frontend - it happens server-side

@@ -2,6 +2,20 @@ import { useEffect, useState } from "react";
 
 type Theme = "dark" | "light" | "system";
 
+const THEMES: string[] = ["dark", "light", "system"];
+
+// Ignore unknown stored values so they cannot become HTML classes
+function readSavedTheme(): Theme | null {
+  try {
+    const saved = localStorage.getItem("navis-theme");
+    if (saved && THEMES.includes(saved)) return saved as Theme;
+    if (saved) console.warn(`Ignoring unknown saved theme "${saved}"`);
+  } catch (error) {
+    console.warn("Could not read the saved theme:", error);
+  }
+  return null;
+}
+
 /**
  * Custom hook for managing the application theme
  * Handles theme switching, persistence, and system preference detection
@@ -9,8 +23,7 @@ type Theme = "dark" | "light" | "system";
 export function useTheme() {
   const [theme, setTheme] = useState<Theme>(() => {
     // Get theme from localStorage or default to system
-    const savedTheme = localStorage.getItem("navis-theme") as Theme;
-    return savedTheme || "system";
+    return readSavedTheme() || "system";
   });
 
   const [resolvedTheme, setResolvedTheme] = useState<"dark" | "light">("light");
@@ -37,10 +50,16 @@ export function useTheme() {
   // Function to set theme and persist it
   const setThemeAndPersist = (newTheme: Theme) => {
     setTheme(newTheme);
-    localStorage.setItem("navis-theme", newTheme);
-    
-    // Only refresh the page if the hook has been initialized (not on initial load)
-    if (isInitialized) {
+    let persisted = true;
+    try {
+      localStorage.setItem("navis-theme", newTheme);
+    } catch (error) {
+      persisted = false;
+      console.warn("Could not save the theme, it will reset when the page reloads:", error);
+    }
+
+    // Reload only after a successful save: otherwise the theme choice would be lost
+    if (isInitialized && persisted) {
       window.location.reload();
     }
   };
@@ -82,7 +101,7 @@ export function useTheme() {
 
   // Initial theme application on mount
   useEffect(() => {
-    const storedTheme = localStorage.getItem("navis-theme") as Theme;
+    const storedTheme = readSavedTheme();
     if (storedTheme) {
       setTheme(storedTheme);
     } else {

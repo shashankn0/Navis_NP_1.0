@@ -1,4 +1,4 @@
-// A small in-memory stand-in for the parts of supabase-js that process-document uses.
+// In-memory Supabase client for document handler tests
 export function createClient() {
   const db = globalThis.__fakeDb;
   const log = (op, table, extra) => db.ops.push({ op, table, ...extra });

@@ -2,7 +2,7 @@ import React, { createContext, useContext, useState, useEffect, ReactNode } from
 import { useDispatch } from 'react-redux';
 import type { AppDispatch } from '../store';
 import { setUser as setReduxUser, logout as logoutUser, setLoading } from '../store/userSlice';
-import { authAPI, LoginRequest, LoginResponse } from '../services/supabase';
+import { authAPI, supabase, LoginRequest, LoginResponse } from '../services/supabase';
 
 // Update app/src/contexts/AuthContext.tsx
 interface User {
@@ -23,13 +23,13 @@ interface SignUpRequest {
   password: string;
   fullName: string;
   phone?: string;
-  role: 'agent' | 'supervisor' | 'admin';
 }
 
 interface AuthContextType {
   user: User | null;
   isAuthenticated: boolean;
   isLoading: boolean;
+  accessToken: string | null;
   signIn: (credentials: LoginRequest) => Promise<void>;
   signUp: (userData: SignUpRequest) => Promise<{ error?: { message: string } }>;
   signOut: () => Promise<void>;
@@ -43,12 +43,14 @@ interface AuthProviderProps {
   children: ReactNode;
 }
 
-const TOKEN_KEY = 'navis-auth-tokens';
-const USER_KEY = 'navis-user';
+// Clear stale session and role copies from older builds
+// shortcut: Remove this cleanup once all users have loaded the new build
+const LEGACY_STORAGE_KEYS = ['navis-auth-tokens', 'navis-user'];
 
 export function AuthProvider({ children }: AuthProviderProps) {
   const dispatch = useDispatch<AppDispatch>();
   const [user, setUserState] = useState<User | null>(null);
+  const [accessToken, setAccessToken] = useState<string | null>(null);
   const [isLoading, setIsLoadingState] = useState(true);
 
   // Sync user state with Redux
@@ -78,52 +80,35 @@ export function AuthProvider({ children }: AuthProviderProps) {
     dispatch(setLoading(loading));
   };
 
-  // Load user from localStorage on app start
+  // Restore roles from the database instead of stale browser copies
   useEffect(() => {
-    const loadStoredAuth = async () => {
+    LEGACY_STORAGE_KEYS.forEach(key => localStorage.removeItem(key));
+
+    const restore = async () => {
       try {
-        const storedTokens = localStorage.getItem(TOKEN_KEY);
-        const storedUser = localStorage.getItem(USER_KEY);
-
-        if (storedTokens && storedUser) {
-          const tokens = JSON.parse(storedTokens);
-          const userData = JSON.parse(storedUser);
-
-          // Check if token is expired
-          const now = Math.floor(Date.now() / 1000);
-          if (tokens.expires_at && tokens.expires_at > now) {
-            setUser(userData);
-          } else if (tokens.refresh_token) {
-            // Try to refresh the token
-            try {
-              const refreshedAuth = await authAPI.refreshToken(tokens.refresh_token);
-              setUser(refreshedAuth.user);
-              
-              // Store updated tokens
-              localStorage.setItem(TOKEN_KEY, JSON.stringify(refreshedAuth.session));
-              localStorage.setItem(USER_KEY, JSON.stringify(refreshedAuth.user));
-            } catch (refreshError) {
-              console.error('Token refresh failed:', refreshError);
-              // Clear invalid tokens
-              localStorage.removeItem(TOKEN_KEY);
-              localStorage.removeItem(USER_KEY);
-            }
-          } else {
-            // No valid tokens, clear storage
-            localStorage.removeItem(TOKEN_KEY);
-            localStorage.removeItem(USER_KEY);
-          }
+        const restored = await authAPI.restoreSession();
+        if (restored) {
+          setUser(restored.user);
+          setAccessToken(restored.accessToken);
         }
       } catch (error) {
-        console.error('Error loading stored auth:', error);
-        localStorage.removeItem(TOKEN_KEY);
-        localStorage.removeItem(USER_KEY);
+        console.error('Could not restore the session:', error);
       } finally {
         setIsLoading(false);
       }
     };
+    restore();
 
-    loadStoredAuth();
+    // Update state only: supabase-js holds its session lock during this callback
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((event, session) => {
+      setAccessToken(session?.access_token ?? null);
+      if (event === 'SIGNED_OUT') {
+        // Log the reason here: a failed refresh also triggers sign-out
+        console.warn('Signed out (manual sign-out, or the session could not be refreshed)');
+        setUser(null);
+      }
+    });
+    return () => subscription.unsubscribe();
   }, []);
 
   const signIn = async (credentials: LoginRequest) => {
@@ -134,10 +119,6 @@ export function AuthProvider({ children }: AuthProviderProps) {
       
       if (authResponse.success) {
         setUser(authResponse.user);
-        
-        // Store tokens and user data
-        localStorage.setItem(TOKEN_KEY, JSON.stringify(authResponse.session));
-        localStorage.setItem(USER_KEY, JSON.stringify(authResponse.user));
       } else {
         throw new Error('Authentication failed');
       }
@@ -158,16 +139,11 @@ export function AuthProvider({ children }: AuthProviderProps) {
         email: userData.email,
         password: userData.password,
         fullName: userData.fullName,
-        phone: userData.phone,
-        role: userData.role
+        phone: userData.phone
       });
-      
+
       if (authResponse.success) {
         setUser(authResponse.user);
-        
-        // Store tokens and user data
-        localStorage.setItem(TOKEN_KEY, JSON.stringify(authResponse.session));
-        localStorage.setItem(USER_KEY, JSON.stringify(authResponse.user));
         
         return {}; // Success
       } else {
@@ -185,29 +161,19 @@ export function AuthProvider({ children }: AuthProviderProps) {
     try {
       setIsLoading(true);
       
-      // Get current access token for logout
-      const storedTokens = localStorage.getItem(TOKEN_KEY);
-      if (storedTokens) {
-        const tokens = JSON.parse(storedTokens);
-        
-        try {
-          await authAPI.logout(tokens.access_token);
-        } catch (logoutError) {
-          console.error('Logout API call failed:', logoutError);
-          // Continue with local logout even if API call fails
-        }
+      // Clear local state even if Supabase sign-out fails: the UI must no longer show a signed-in user
+      try {
+        await authAPI.logout(accessToken ?? '');
+      } catch (logoutError) {
+        console.error('Logout API call failed:', logoutError);
       }
-      
-      // Clear local state and storage
+
       setUser(null);
-      localStorage.removeItem(TOKEN_KEY);
-      localStorage.removeItem(USER_KEY);
+      setAccessToken(null);
     } catch (error) {
       console.error('Sign out error:', error);
-      // Still clear local state even if logout fails
       setUser(null);
-      localStorage.removeItem(TOKEN_KEY);
-      localStorage.removeItem(USER_KEY);
+      setAccessToken(null);
     } finally {
       setIsLoading(false);
     }
@@ -235,6 +201,7 @@ export function AuthProvider({ children }: AuthProviderProps) {
     user,
     isAuthenticated: !!user,
     isLoading,
+    accessToken,
     signIn,
     signUp,
     signOut,

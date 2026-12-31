@@ -1,7 +1,4 @@
-// Tests for the DOCX / PPTX extractor. Run from this folder:
-//   node --test office-extractor.test.ts      (Node 22.18+ / 24)
-//   deno test office-extractor.test.ts
-
+// Run: node --test supabase/functions/process-document/lib/office-extractor.test.ts (Node 22.18+)
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
@@ -14,7 +11,6 @@ import {
 import { DocumentProcessor } from "./document-processor.ts";
 import { type FixtureFile, makeZip } from "./test-helpers.ts";
 
-// ---- XML helpers -------------------------------------------------------------------------
 
 const W_DOC = (body: string) =>
   `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>${body}</w:body></w:document>`;
@@ -25,7 +21,6 @@ const A_SLIDE = (...paragraphs: string[]) =>
   `<?xml version="1.0"?><p:sld xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"><p:cSld><p:spTree>${paragraphs.map((p) => `<p:sp><p:txBody>${p}</p:txBody></p:sp>`).join("")}</p:spTree></p:cSld></p:sld>`;
 const ap = (...runs: string[]) => `<a:p>${runs.map((r) => `<a:r><a:rPr lang="en-US"/><a:t>${r}</a:t></a:r>`).join("")}</a:p>`;
 
-// ---- tests -------------------------------------------------------------------------------
 
 test("docxXmlToText: paragraphs, runs, tabs, breaks and entities", () => {
   const xml = W_DOC(
@@ -123,7 +118,6 @@ test("DocumentProcessor.extractText routes .docx and .pptx by extension and MIME
   await assert.rejects(DocumentProcessor.extractText(docx, "application/msword", "legacy.doc"), /Unsupported file type/);
 });
 
-// ---- hostile input -----------------------------------------------------------------------
 
 function timeMs(fn: () => unknown): number {
   const t = performance.now();
@@ -132,8 +126,7 @@ function timeMs(fn: () => unknown): number {
 }
 
 test("XML parsing is linear: crafted input with thousands of unclosed tags stays fast", () => {
-  // The earlier regex implementation took ~250 ms for 100 KB of this and grew with the SQUARE of
-  // the input size (minutes for a few MB). 2 MB of each must now finish in well under 1.5 s.
+  // Guard against quadratic parsing on 2 MB inputs: each case must finish within 1.5 seconds
   const n = 400_000;
   assert.ok(timeMs(() => docxXmlToText("<w:p>".repeat(n))) < 1500, "unclosed <w:p>");
   assert.ok(timeMs(() => pptxXmlToText("<a:p>" + "<a:fld>".repeat(n))) < 1500, "unclosed <a:fld>");

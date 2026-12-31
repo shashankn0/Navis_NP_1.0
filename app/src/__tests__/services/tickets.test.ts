@@ -1,8 +1,7 @@
 import { ticketAPI } from '../../services/tickets';
 import { supabase } from '../../services/supabase';
 
-// Fake `supabase.from('tickets').select('id', { count: 'exact', head: true }).eq(...)` over an
-// in-memory table. Records the select options so the test can assert no rows are downloaded.
+// Record query options so tests can verify that counts transfer no rows
 jest.mock('../../services/supabase', () => ({
   supabase: { from: jest.fn() },
 }));

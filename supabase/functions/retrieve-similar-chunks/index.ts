@@ -15,7 +15,6 @@ const corsHeaders = {
 
 const MAX_MATCH_COUNT = 50;
 
-/** Coerce an untrusted request value to a finite number within [min, max]. */
 function clampNumber(value: unknown, min: number, max: number, fallback: number): number {
   const n = typeof value === "number" ? value : Number.NaN;
   return Number.isFinite(n) ? Math.min(max, Math.max(min, n)) : fallback;
@@ -150,8 +149,7 @@ serve(async (req) => {
       );
     }
 
-    // Embed the query with the same model that embedded the stored chunks
-    // (the embedder validates the vector length).
+    // Embed the query with the same model as the stored chunks
     logger.info("Generating query embedding");
     const queryEmbedding = await EmbeddingGenerator.generateEmbedding(query);
 

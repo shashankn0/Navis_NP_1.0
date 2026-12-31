@@ -1,7 +1,5 @@
 // Supabase Edge Function: process-document
-// Extracts text from an uploaded document, splits it into chunks, embeds them, and replaces the
-// document's stored chunks. Safe to run again on the same document (re-index): old chunks are
-// replaced only after every new chunk has been embedded.
+// Re-index uploaded documents after all replacement chunks have been embedded
 
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "npm:@supabase/supabase-js@2.94.1";
@@ -20,23 +18,19 @@ const corsHeaders = {
     "authorization, x-client-info, apikey, content-type",
 };
 
-// Embedding runs on the function's CPU, so cap the work per invocation. A document that would
-// exceed the function's time limit would otherwise be left stuck in "processing".
+// Cap CPU work per invocation so a timeout does not leave the document stuck in "processing"
 const MAX_CHUNKS_PER_DOCUMENT = 1500;
 const EMBED_LOG_EVERY = 5; // chunks between progress log lines
 const INSERT_BATCH_SIZE = 50;
 
-// The storage bucket is configuration, never request input: the function reads files with the
-// service-role key, so a caller-chosen bucket would let any signed-in user read any bucket.
+// Never take the bucket from the request: service-role downloads could read any bucket
 const documentsBucket = () => Deno.env.get("DOCUMENTS_BUCKET") || "documents";
 
-// Besides the uploader, these profile roles may (re)process any document.
 const ADMIN_ROLES = ["admin", "manager", "supervisor"];
 
 interface ProcessRequest {
   documentId: string;
   userId: string;
-  /** Optional overrides. Omit them to use DEFAULT_CHUNK_SIZE / DEFAULT_CHUNK_OVERLAP. */
   chunkSize?: number;
   chunkOverlap?: number;
 }
@@ -48,17 +42,14 @@ function json(status: number, body: unknown): Response {
   });
 }
 
-/**
- * The storage path comes from a database column. Refuse anything that is not a plain relative
- * object key, so a tampered row cannot point the service-role download somewhere unexpected.
- */
+/** Require a relative object key before downloading with the service role */
 function isSafeStoragePath(path: unknown): path is string {
   if (typeof path !== "string" || path.length === 0 || path.length > 1024) return false;
   if (path.startsWith("/") || path.includes("\\") || /[\u0000-\u001F]/.test(path)) return false;
   return !path.split("/").some((segment) => segment === ".." || segment === "." || segment === "");
 }
 
-/** Compare secrets without leaking, through timing, how many leading characters matched. */
+/** Compare secrets without leaking prefix length through timing */
 function timingSafeEqual(a: string, b: string): boolean {
   if (a.length !== b.length) return false;
   let diff = 0;
@@ -124,8 +115,7 @@ serve(async (req) => {
 
     const supabase = createClient(supabaseUrl, supabaseServiceKey);
 
-    // Authenticate: either a signed-in user processing their own request, or a trusted
-    // server-side caller holding the service-role key (used by scripts/reprocess-documents.mjs).
+    // The re-index script authenticates with the service-role key
     const token = authHeader.replace(/^Bearer\s+/i, "");
     const isServiceRole = timingSafeEqual(token, supabaseServiceKey);
     let callerId = "";
@@ -155,8 +145,7 @@ serve(async (req) => {
         .eq("id", documentId);
     };
 
-    // Fetch document metadata. This happens before anything is modified: the caller must be
-    // allowed to touch this specific document, not merely be signed in.
+    // Check document access before making any changes
     const { data: document, error: docError } = await supabase
       .from("documents")
       .select("*")
@@ -194,7 +183,6 @@ serve(async (req) => {
 
     logger.info("Document metadata retrieved", { fileName: document.file_name });
 
-    // Update document status to processing
     await supabase
       .from("documents")
       .update({
@@ -324,8 +312,7 @@ serve(async (req) => {
       });
     }
 
-    // Embed every chunk BEFORE touching the stored index, so a failure here leaves the
-    // document's existing chunks (from a previous run) intact.
+    // Embed first so a model failure leaves the previous index intact
     const embeddings: number[][] = [];
     try {
       for (let i = 0; i < chunks.length; i += EMBED_LOG_EVERY) {
@@ -341,7 +328,6 @@ serve(async (req) => {
       return json(500, { success: false, error: ErrorHandler.handleError(error) });
     }
 
-    // Replace the document's chunks (idempotent: re-processing never duplicates them).
     try {
       const { error: deleteError } = await supabase
         .from("document_chunks")
@@ -363,7 +349,7 @@ serve(async (req) => {
             // Compatibility keys (some callers/UI may expect startChar/endChar)
             startChar: chunk.startIndex,
             endChar: chunk.endIndex,
-            // Provenance, so a future re-embed or re-chunk can find stale rows.
+            // Track provenance so later runs can find stale rows
             embedding_model: EMBEDDING_MODEL,
             chunk_size: chunkSize,
             chunk_overlap: chunkOverlap,
@@ -385,7 +371,6 @@ serve(async (req) => {
       return json(500, { success: false, error: ErrorHandler.handleError(new Error(message)) });
     }
 
-    // Mark the document complete.
     await supabase
       .from("documents")
       .update({
@@ -398,8 +383,7 @@ serve(async (req) => {
       })
       .eq("id", documentId);
 
-    // Document-level embedding = the mean of its chunk embeddings. Non-fatal if it fails:
-    // chunk search (the main path) does not depend on it.
+    // Continue if the document embedding fails: chunk search uses chunk embeddings
     if (embeddings.length > 0) {
       const { error: docEmbeddingError } = await supabase
         .from("documents")

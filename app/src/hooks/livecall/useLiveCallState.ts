@@ -79,21 +79,7 @@ export const useLiveCallState = () => {
       console.error('❌ Failed to create call session:', error);
       setError(error.message || 'Failed to create call session');
       
-      // Fallback to mock creation
-      const fallbackTabId = `tab-${Date.now()}`;
-      const fallbackSession: CallSession = {
-        callId: `call-${Date.now()}`,
-        tabId: fallbackTabId,
-        tabLabel: `New Call #${callSessions.length + 1}`,
-        participantInfo: { agent: user.name || "Agent", customer: "New Customer", customerPhone: "" },
-        callStatus: 'active', // Set to active immediately for demo purposes
-        callStartTime: new Date(),
-        isActive: true
-      };
-      
-      setCallSessions(prev => [...prev, fallbackSession]);
-      setActiveTabId(fallbackTabId);
-      console.log('⚠️ Using fallback call tab creation:', fallbackSession);
+      // A local call would fail subsequent operations because it has no database row
     } finally {
       setIsLoading(false);
     }
@@ -165,19 +151,7 @@ export const useLiveCallState = () => {
       console.error('❌ Failed to end call session:', error);
       setError(error.message || 'Failed to end call session');
       
-      // Fallback to local cleanup
-      setCallSessions(prev => prev.filter(session => session.tabId !== tabId));
-      
-      if (tabId === activeTabId) {
-        const remainingSessions = callSessions.filter(session => session.tabId !== tabId);
-        if (remainingSessions.length > 0) {
-          setActiveTabId(remainingSessions[0].tabId);
-        } else {
-          setActiveTabId(null);
-        }
-      }
-      
-      console.log('⚠️ Using fallback tab close:', tabId);
+      // Keep the tab visible while the call is still active on the server
     } finally {
       setIsLoading(false);
     }

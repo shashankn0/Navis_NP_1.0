@@ -4,7 +4,6 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.39.3";
 
-// File types process-document can extract text from.
 const PROCESSABLE_EXTENSIONS = ["txt", "pdf", "docx", "pptx"];
 
 const corsHeaders = {
@@ -209,7 +208,7 @@ serve(async (req) => {
       );
     }
 
-    // Auto-trigger indexing for every format process-document can read
+    let processingWarning: string | null = null;
     if (PROCESSABLE_EXTENSIONS.includes(fileExtension)) {
       try {
         const functionsUrl = `${supabaseUrl}/functions/v1/process-document`;
@@ -223,21 +222,36 @@ serve(async (req) => {
           body: JSON.stringify({
             documentId: document.id,
             userId: user.id,
-            // No bucketName (process-document uses its configured bucket) and no
-            // chunkSize / chunkOverlap (it owns the chunking defaults).
+            // Let process-document choose its bucket and chunking settings
           }),
         });
 
         if (!processResponse.ok) {
           const errorText = await processResponse.text();
           console.error("Failed to trigger process-document:", errorText);
-          // Don't fail the upload, just log the error
+          // Keep the upload successful: the file was stored before indexing failed
+          processingWarning = `Indexing failed (HTTP ${processResponse.status})`;
         } else {
           console.log("Successfully triggered process-document for document:", document.id);
         }
       } catch (processError) {
         console.error("Error triggering process-document:", processError);
-        // Don't fail the upload, just log the error
+        processingWarning = "Indexing failed: could not reach process-document";
+      }
+
+      if (processingWarning) {
+        // Update only pending rows: process-document may have saved a more specific error
+        const { error: statusError } = await supabase
+          .from("documents")
+          .update({
+            processing_status: "failed",
+            error_message: processingWarning,
+            updated_at: new Date().toISOString(),
+          })
+          .eq("id", document.id)
+          .eq("processing_status", "pending");
+        if (statusError) console.error("Could not mark document as failed:", statusError);
+        document.processing_status = "failed";
       }
     }
 
@@ -286,7 +300,10 @@ serve(async (req) => {
       JSON.stringify({
         success: true,
         document: normalizedDocument,
-        message: "Document uploaded successfully",
+        warning: processingWarning,
+        message: processingWarning
+          ? `Document uploaded, but indexing failed: ${processingWarning}`
+          : "Document uploaded successfully",
       }),
       {
         status: 200,

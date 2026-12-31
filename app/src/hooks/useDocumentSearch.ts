@@ -225,22 +225,23 @@ export const useAdvancedDocumentSearch = () => {
 }
 
 /**
- * Utility function to highlight search terms in content
+ * Return text pieces so React renders uploaded content without interpreting it as markup
+ * Escape search terms before building the regex
  */
-export const highlightSearchTerms = (content: string, searchQuery: string): string => {
-  if (!searchQuery.trim()) return content
-  
-  const terms = searchQuery.trim().split(/\s+/)
-  let highlightedContent = content
-  
-  terms.forEach(term => {
-    if (term.length > 2) { // Only highlight terms longer than 2 characters
-      const regex = new RegExp(`(${term})`, 'gi')
-      highlightedContent = highlightedContent.replace(regex, '<mark class="search-highlight">$1</mark>')
-    }
-  })
-  
-  return highlightedContent
+export const highlightSearchTerms = (
+  content: string,
+  searchQuery: string
+): Array<{ text: string; highlight: boolean }> => {
+  const terms = searchQuery.trim().split(/\s+/).filter(term => term.length > 2)
+  if (terms.length === 0) return [{ text: content, highlight: false }]
+
+  const escaped = terms.map(term => term.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))
+  // The capture group puts matching text at odd positions in split()
+  const parts = content.split(new RegExp(`(${escaped.join('|')})`, 'gi'))
+
+  return parts
+    .map((text, index) => ({ text, highlight: index % 2 === 1 }))
+    .filter(part => part.text !== '')
 }
 
 /**

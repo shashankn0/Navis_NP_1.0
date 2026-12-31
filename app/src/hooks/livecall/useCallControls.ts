@@ -56,9 +56,7 @@ export const useCallControls = (activeCallId?: string) => {
       console.error('❌ Failed to put call on hold:', error);
       setError(error.message || 'Failed to put call on hold');
       
-      // Fallback to local state change
-      console.log('⚠️ Using fallback hold operation');
-      setShowCallControlsMenu(false);
+      // Keep the menu open so the agent can retry
     } finally {
       setIsLoading(false);
     }
@@ -82,9 +80,7 @@ export const useCallControls = (activeCallId?: string) => {
       console.error('❌ Failed to end call:', error);
       setError(error.message || 'Failed to end call');
       
-      // Fallback to local state change
-      console.log('⚠️ Using fallback hang up operation');
-      setShowCallControlsMenu(false);
+      // Keep the menu open so the agent can retry
     } finally {
       setIsLoading(false);
     }
@@ -119,12 +115,7 @@ export const useCallControls = (activeCallId?: string) => {
       console.error('❌ Failed to transfer call:', error);
       setError(error.message || 'Failed to transfer call');
       
-      // Fallback to local state change
-      console.log('⚠️ Using fallback transfer operation');
-      setShowTransferDropdown(false);
-      setSelectedAgent('');
-      setAgentSearchQuery('');
-      setShowCallControlsMenu(false);
+      // Keep the selection so the agent can retry
     } finally {
       setIsLoading(false);
     }

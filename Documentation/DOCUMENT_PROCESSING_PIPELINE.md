@@ -1,6 +1,6 @@
 # Document Processing Pipeline Setup Guide
 
-> **Partly out of date.** The settings and migration steps below predate the current code. For how the pipeline works now (chunking, embeddings, limits, re-indexing, tests) read [CHUNKING_IMPROVEMENTS_SUMMARY.md](CHUNKING_IMPROVEMENTS_SUMMARY.md); for deploying, see `deployment_commands.txt`. Specifically: there is no `supabase/migrations` folder (run the SQL files in this directory instead) and the environment variables `OPENAI_API_KEY`, `DOCUMENT_CHUNK_SIZE`, `DOCUMENT_CHUNK_OVERLAP`, `EMBEDDING_MODEL`, `EMBEDDING_PROVIDER` and `EMBEDDING_DIMENSIONS` are not read by any function. Embeddings use the built-in `gte-small` model and need no key; only `DOCUMENTS_BUCKET` (default `documents`) is optional.
+> **Partly out of date.** The settings and migration steps below predate the current code. For how the pipeline works now, read the code in `supabase/functions/` (chunking: `process-document/lib/document-processor.ts`); for deploying, re-indexing and tests, see [DEPLOYMENT.md](DEPLOYMENT.md). Specifically: there is no `supabase/migrations` folder (run the SQL files in this directory instead) and the environment variables `OPENAI_API_KEY`, `DOCUMENT_CHUNK_SIZE`, `DOCUMENT_CHUNK_OVERLAP`, `EMBEDDING_MODEL`, `EMBEDDING_PROVIDER` and `EMBEDDING_DIMENSIONS` are not read by any function. Embeddings use the built-in `gte-small` model and need no key; only `DOCUMENTS_BUCKET` (default `documents`) is optional.
 
 This guide explains how to enable the end-to-end document indexing flow (storage upload → text extraction → chunking → embedding → search) for the Navis Copilot project.
 
@@ -61,7 +61,7 @@ No additional configuration is required after the migration and deployment are c
 ## 5. Manual smoke test
 
 1. Log into the Supabase dashboard and open Table Editor > `documents`.
-2. Upload a sample document from the UI (or run `test-document-processing.js`).
+2. Upload a sample document from the UI.
 3. Confirm:
    - A new row appears in `document_processing_jobs`
    - The `document_chunks` table is populated with chunked embeddings

@@ -1,9 +1,4 @@
-// Tests for DocumentProcessor.chunkText.
-//
-// Run from this folder with either runtime (no install step, no network):
-//   node --test document-processor.test.ts          (Node 22.18+ / 24)
-//   deno test document-processor.test.ts            (Deno, as used by Supabase Edge Functions)
-
+// Run: node --test supabase/functions/process-document/lib/document-processor.test.ts (Node 22.18+)
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
@@ -15,7 +10,7 @@ import {
 
 const LONE_SURROGATE = /[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/;
 
-/** Deterministic PRNG so failures are reproducible. */
+/** Seed the generator so failures can be reproduced */
 function mulberry32(seed: number): () => number {
   let a = seed;
   return () => {
@@ -26,7 +21,6 @@ function mulberry32(seed: number): () => number {
   };
 }
 
-/** Invariants that must hold for every input and every parameter combination. */
 function assertInvariants(rawText: string, chunks: Chunk[], size: number, label: string) {
   const text = DocumentProcessor.cleanText(rawText);
   if (text.length === 0) {
@@ -35,7 +29,7 @@ function assertInvariants(rawText: string, chunks: Chunk[], size: number, label:
   }
   assert.ok(chunks.length > 0, `${label}: non-empty text -> at least one chunk`);
 
-  // Soft maximum: forward tolerance (50) plus an absorbed tail (15% of size).
+  // The soft maximum includes 50 extra characters and a tail up to 15% of the chunk size
   const softMax = Math.ceil(size * 1.15) + 50;
 
   chunks.forEach((c, i) => {
@@ -50,7 +44,6 @@ function assertInvariants(rawText: string, chunks: Chunk[], size: number, label:
       assert.ok(c.startIndex > prev.startIndex, `${label}: starts strictly increase (chunk ${i})`);
       assert.ok(c.endIndex > prev.endIndex, `${label}: ends strictly increase (chunk ${i})`);
       if (c.startIndex > prev.endIndex) {
-        // Only whitespace may be skipped between chunks; never content.
         assert.equal(
           text.slice(prev.endIndex, c.startIndex).trim(),
           "",
@@ -178,8 +171,7 @@ test("a short remainder is absorbed rather than emitted as a near-duplicate chun
   const size = 900;
   const minNewText = Math.floor(size * 0.15);
   let multiChunkDocs = 0;
-  // Sweep the document length (24 chars per repeat) across several full chunk steps so the
-  // remainder after the second-to-last chunk takes every size from 0 to a full chunk.
+  // Sweep every possible tail size across several chunk boundaries
   for (let repeats = 40; repeats <= 160; repeats++) {
     const text = "alpha beta gamma delta. ".repeat(repeats).trim();
     const chunks = DocumentProcessor.chunkText(text, size, 100);
@@ -200,7 +192,7 @@ test("output is deterministic", () => {
 });
 
 test("typical documents produce sensible chunk counts at the defaults", () => {
-  // ~4.9k chars of policy text: expect roughly 7 chunks of ~800 chars, not the ~28 tiny ones of the old 220/60 setting.
+  // Expect roughly seven chunks from this 4.9k-character policy
   const chunks = DocumentProcessor.chunkText(POLICY_DOC);
   assert.ok(chunks.length >= 5 && chunks.length <= 9, `got ${chunks.length} chunks`);
   const avg = chunks.reduce((n, c) => n + c.content.length, 0) / chunks.length;

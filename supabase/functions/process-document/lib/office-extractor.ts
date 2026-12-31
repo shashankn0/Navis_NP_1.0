@@ -1,23 +1,10 @@
-// Text extraction for DOCX and PPTX files.
-//
-// Both formats are ZIP archives of XML. To keep the edge function free of third-party
-// dependencies, this file contains a minimal ZIP reader (central directory + DEFLATE via the
-// standard DecompressionStream) and a small XML-to-text scanner. It runs unchanged in Deno
-// (Supabase Edge Functions) and Node 18+, which is how the tests exercise it.
-//
-// The archives are user uploads, so everything here assumes hostile input: bounded
-// decompression, linear-time parsing, and no characters the database cannot store.
+// Extract Office XML with built-in APIs shared by Deno and Node
 
 const SIG_EOCD = 0x06054b50;
 const SIG_CENTRAL = 0x02014b50;
 const SIG_LOCAL = 0x04034b50;
 
-/**
- * Zip-bomb guard: the most XML we will inflate for one file, summed over ALL parts. A cap per
- * part is not enough: DEFLATE reaches ~1000:1, so a small PPTX with thousands of slide parts
- * could otherwise expand to many GB. Real documents are far below this (the indexer rejects
- * anything that yields more than ~1.5 MB of text, which is 10-30x less than the XML behind it).
- */
+/** Cap total decompressed XML: a per-entry limit misses archives with many parts */
 export const MAX_TOTAL_UNCOMPRESSED_BYTES = 40 * 1024 * 1024;
 
 const TOO_MUCH_DATA = "the file expands to too much data to process";
@@ -33,7 +20,7 @@ interface ZipEntry {
 function readZipDirectory(buf: Uint8Array): ZipEntry[] {
   const view = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
 
-  // The End Of Central Directory record sits within the last 64KB + 22 bytes.
+  // The ZIP format limits the end record search to the last 64 KiB plus 22 bytes
   let eocd = -1;
   const lowest = Math.max(0, buf.length - 22 - 0xffff);
   for (let i = buf.length - 22; i >= lowest; i--) {
@@ -78,7 +65,7 @@ function readZipDirectory(buf: Uint8Array): ZipEntry[] {
   return entries;
 }
 
-/** Inflate one entry, refusing to produce more than `limit` bytes (declared sizes can lie). */
+/** Enforce the byte limit during inflation: declared sizes can be false */
 async function readZipEntry(buf: Uint8Array, entry: ZipEntry, limit: number): Promise<Uint8Array> {
   if (entry.uncompressedSize > limit) {
     throw new Error(TOO_MUCH_DATA);
@@ -89,7 +76,7 @@ async function readZipEntry(buf: Uint8Array, entry: ZipEntry, limit: number): Pr
   if (lh + 30 > buf.length || view.getUint32(lh, true) !== SIG_LOCAL) {
     throw new Error("corrupt ZIP local header");
   }
-  // Sizes come from the central directory (the local header may defer them to a data descriptor).
+  // Read sizes from the central directory: local headers may defer them to a data descriptor
   const dataStart = lh + 30 + view.getUint16(lh + 26, true) + view.getUint16(lh + 28, true);
   const data = buf.subarray(dataStart, dataStart + entry.compressedSize);
 
@@ -140,10 +127,7 @@ async function readTextEntries(
   return result;
 }
 
-/**
- * XML 1.0 forbids most control characters, and a NUL or lone surrogate in extracted text would
- * make the later database insert fail. Anything outside the XML 1.0 character range is dropped.
- */
+/** Drop invalid XML characters: NUL and lone surrogates would fail database inserts */
 function isStorableCodePoint(code: number): boolean {
   return (
     code === 0x9 || code === 0xa || code === 0xd ||
@@ -180,14 +164,7 @@ function isTagNameEnd(ch: string): boolean {
   return ch === " " || ch === "\t" || ch === "\n" || ch === "\r" || ch === "/";
 }
 
-/**
- * Text of each paragraph in a WordprocessingML (`w:`) or DrawingML (`a:`) fragment.
- *
- * One left-to-right pass over the tags, locating each `<` and `>` once, so the cost is linear in
- * the size of the XML. This deliberately avoids regexes that scan ahead for a closing tag
- * (`<w:p>[\s\S]*?</w:p>`): on crafted input with many unclosed tags those are quadratic, and a few
- * MB of XML would hang the function.
- */
+/** Scan tags once: searching ahead for each closing tag can take quadratic time */
 function paragraphsFromXml(xml: string, ns: "w" | "a"): string[] {
   const P = `${ns}:p`;
   const T = `${ns}:t`;
@@ -228,13 +205,12 @@ function paragraphsFromXml(xml: string, ns: "w" | "a"): string[] {
       if (!selfClosing) open.push("");
     } else if (name === T) {
       if (selfClosing) continue;
-      // The run's text is everything up to the next tag (its </w:t>).
       const end = xml.indexOf("<", i);
       const stop = end === -1 ? xml.length : end;
       append(stripInvalidXmlChars(decodeXmlEntities(xml.slice(i, stop))));
       i = stop;
     } else if (ns === "w" && name === "w:tab") {
-      // <w:tab/> is a tab character; <w:tab w:val=".." w:pos=".."/> (inside <w:tabs>) is a tab stop.
+      // Tab stops inside <w:tabs> are formatting, while <w:tab/> inserts a tab
       if (tag.replace(/\s+/g, "") === "w:tab/") append("\t");
     } else if (BREAKS.includes(name)) {
       append("\n");
@@ -246,12 +222,12 @@ function paragraphsFromXml(xml: string, ns: "w" | "a"): string[] {
   return paragraphs;
 }
 
-/** Plain text of a Word `word/document.xml` part. Paragraphs are separated by blank lines. */
+/** Separate Word paragraphs with blank lines */
 export function docxXmlToText(xml: string): string {
   return paragraphsFromXml(xml, "w").join("\n\n");
 }
 
-/** Plain text of a PowerPoint slide or notes part. Paragraphs are separated by newlines. */
+/** Separate PowerPoint paragraphs with newlines */
 export function pptxXmlToText(xml: string): string {
   return paragraphsFromXml(xml, "a").join("\n");
 }

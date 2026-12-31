@@ -1,19 +1,11 @@
 #!/usr/bin/env node
-// Re-index documents: re-extract, re-chunk and re-embed them by calling the deployed
-// `process-document` edge function once per document.
-//
-// Run this after deploying the real embedding model (and after any chunking change). Chunks
-// embedded with the old hash-based mock are meaningless, so search will not work until every
-// document has been reprocessed.
-//
-// Dry run by default. Nothing is changed unless you pass --yes.
-//
+// Re-index with the deployed process-document function after a model or chunking change
+// Dry run by default: pass --yes to write changes
 //   SUPABASE_URL=https://<ref>.supabase.co \
 //   SUPABASE_SERVICE_ROLE_KEY=<service role key> \
 //   node Backend/scripts/reprocess-documents.mjs [--yes] [--only <documentId>] [--chunk-size N] [--chunk-overlap N]
 //
-// The service-role key is a server-side secret: run this from your machine or CI, never ship it
-// to the browser, and do not commit it.
+// Keep the service-role key on your machine or in CI and out of source control
 
 const args = process.argv.slice(2);
 const flag = (name) => args.includes(name);
@@ -74,7 +66,7 @@ async function listDocuments() {
 async function reprocess(doc) {
   const body = {
     documentId: doc.id,
-    // process-document requires a userId; with the service-role key it is not checked against a session.
+    // Pass a user ID because process-document requires it for service-role jobs
     userId: doc.uploaded_by ?? "service-role",
   };
   if (chunkSize !== undefined) body.chunkSize = chunkSize;
@@ -99,8 +91,7 @@ async function reprocess(doc) {
   return json;
 }
 
-// Returns the process exit code. Never call process.exit() once fetch has been used: on Windows it can
-// crash Node (exit code 0xC0000409) while keep-alive connections are still closing.
+// Return the exit code: process.exit() can crash Node on Windows while fetch connections close
 async function main() {
   let documents;
   try {
@@ -122,7 +113,7 @@ async function main() {
     return 0;
   }
 
-  // One at a time: embedding runs on the function's CPU, so parallel calls mostly cause timeouts.
+  // Process sequentially: parallel embedding jobs can exceed the function time limit
   let ok = 0;
   const failures = [];
   for (const [i, doc] of documents.entries()) {
