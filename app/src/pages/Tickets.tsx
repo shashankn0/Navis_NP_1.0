@@ -4,6 +4,8 @@ import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { TicketDetailsView } from "@/components/tickets";
+import { TriageNote } from "@/components/tickets/TriageNote";
+import { UNASSIGNED, useTicketTriage } from "@/hooks/useTicketTriage";
 import { useState, useMemo, useEffect } from "react";
 import { useDispatch, useSelector } from "react-redux";
 import { AppDispatch, RootState } from "@/store";
@@ -56,10 +58,11 @@ import {
 type SortField = "created_at" | "updated_at" | "title" | "status" | "priority" | "assigned_to";
 type SortDirection = "asc" | "desc";
 
+// priority, assigned_to and issue_category: "" means "use the suggestion"
 interface NewTicketForm {
   title: string;
   description: string;
-  priority: "low" | "medium" | "high" | "urgent";
+  priority: "" | "low" | "medium" | "high" | "urgent";
   assigned_to: string;
   customer_name: string;
   customer_email: string;
@@ -133,14 +136,19 @@ export default function Tickets() {
   const [newTicketForm, setNewTicketForm] = useState<NewTicketForm>({
     title: "",
     description: "",
-    priority: "medium",
+    priority: "",
     assigned_to: "",
     customer_name: "",
     customer_email: "",
     customer_phone: "",
-    issue_category: "General",
+    issue_category: "",
     tags: ""
   });
+  const newTicketTriage = useTicketTriage(
+    showNewTicketModal,
+    `${newTicketForm.title}\n${newTicketForm.description}`,
+    { priority: newTicketForm.priority, assignee: newTicketForm.assigned_to }
+  );
 
   const [editTicketForm, setEditTicketForm] = useState<EditTicketForm>({
     title: "",
@@ -209,12 +217,12 @@ export default function Tickets() {
       const ticketData: CreateTicketRequest = {
         title: newTicketForm.title,
         description: newTicketForm.description,
-        priority: newTicketForm.priority,
-        assigned_to: newTicketForm.assigned_to || undefined,
+        priority: newTicketTriage.priority,
+        assigned_to: newTicketTriage.assignedTo || undefined,
         customer_name: newTicketForm.customer_name || undefined,
         customer_email: newTicketForm.customer_email || undefined,
         customer_phone: newTicketForm.customer_phone || undefined,
-        issue_category: newTicketForm.issue_category || undefined,
+        issue_category: newTicketForm.issue_category || newTicketTriage.suggestedCategory,
         tags: newTicketForm.tags.split(',').map(tag => tag.trim()).filter(Boolean)
       };
 
@@ -224,12 +232,12 @@ export default function Tickets() {
       setNewTicketForm({
         title: "",
         description: "",
-        priority: "medium",
+        priority: "",
         assigned_to: "",
         customer_name: "",
         customer_email: "",
         customer_phone: "",
-        issue_category: "General",
+        issue_category: "",
         tags: ""
       });
       setShowNewTicketModal(false);
@@ -906,16 +914,20 @@ export default function Tickets() {
                   />
                 </div>
 
+                <TriageNote {...newTicketTriage} />
+
                 {/* Priority and Assignment */}
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                   <div>
-                    <label className="block text-sm font-medium mb-2">Priority</label>
+                    <label htmlFor="new-ticket-priority" className="block text-sm font-medium mb-2">Priority</label>
                     <select
+                      id="new-ticket-priority"
                       value={newTicketForm.priority}
-                      onChange={(e) => setNewTicketForm(prev => ({ ...prev, priority: e.target.value as "low" | "medium" | "high" | "urgent" }))}
+                      onChange={(e) => setNewTicketForm(prev => ({ ...prev, priority: e.target.value as "" | "low" | "medium" | "high" | "urgent" }))}
                       disabled={loading}
                       className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm ring-offset-background focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50"
                     >
+                      <option value="">Auto: {newTicketTriage.triage?.priority ?? "from the text"}</option>
                       <option value="low">Low</option>
                       <option value="medium">Medium</option>
                       <option value="high">High</option>
@@ -923,13 +935,18 @@ export default function Tickets() {
                     </select>
                   </div>
                   <div>
-                    <label className="block text-sm font-medium mb-2">Assign To</label>
+                    <label htmlFor="new-ticket-assignee" className="block text-sm font-medium mb-2">Assign To</label>
                     <select
+                      id="new-ticket-assignee"
                       value={newTicketForm.assigned_to}
                       onChange={(e) => setNewTicketForm(prev => ({ ...prev, assigned_to: e.target.value }))}
                       disabled={loading}
                       className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm ring-offset-background focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50"
                     >
+                      <option value="">
+                        Auto: {newTicketTriage.agents.find(agent => agent.id === newTicketTriage.assignment.agentId)?.name ?? "unassigned"}
+                      </option>
+                      <option value={UNASSIGNED}>Leave unassigned</option>
                       {availableAgents.map(agent => (
                         <option key={agent.id} value={agent.id}>
                           {agent.name}
@@ -942,13 +959,15 @@ export default function Tickets() {
                 {/* Category and Tags */}
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                   <div>
-                    <label className="block text-sm font-medium mb-2">Category</label>
+                    <label htmlFor="new-ticket-category" className="block text-sm font-medium mb-2">Category</label>
                     <select
+                      id="new-ticket-category"
                       value={newTicketForm.issue_category}
                       onChange={(e) => setNewTicketForm(prev => ({ ...prev, issue_category: e.target.value }))}
                       disabled={loading}
                       className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm ring-offset-background focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50"
                     >
+                      <option value="">Auto: {newTicketTriage.triage?.category ?? "from the text"}</option>
                       <option value="General">General</option>
                       <option value="Technical Support">Technical Support</option>
                       <option value="Billing">Billing</option>

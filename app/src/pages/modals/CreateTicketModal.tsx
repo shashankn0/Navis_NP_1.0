@@ -11,6 +11,9 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { X, Plus, FileText, MessageSquare, Brain, BarChart3, CheckCircle2 } from "lucide-react";
 import { ticketAPI } from '@/services/tickets';
+import { TicketCategory, TicketPriority } from '@/services/ticketTriage';
+import { TriageNote } from '@/components/tickets/TriageNote';
+import { UNASSIGNED, useTicketTriage } from '@/hooks/useTicketTriage';
 import { 
   CallSession, 
   TranscriptEntry, 
@@ -37,6 +40,16 @@ interface CreateTicketModalProps {
   callAnalytics?: CallAnalytics;
 }
 
+// This form saves its own category values, which differ from the Tickets page
+const CATEGORY_VALUES: Record<TicketCategory, { value: string; label: string }> = {
+  'General': { value: 'general', label: 'General Support' },
+  'Technical Support': { value: 'technical', label: 'Technical Issue' },
+  'Billing': { value: 'billing', label: 'Billing & Payment' },
+  'Account Management': { value: 'account', label: 'Account Management' },
+  'Feature Request': { value: 'other', label: 'Other' }
+};
+
+// category and assignee: '' means "use the suggestion". Priority must be picked by a person
 interface TicketForm {
   customerName: string;
   customerEmail: string;
@@ -44,8 +57,9 @@ interface TicketForm {
   callId: string;
   issueTitle: string;
   issueDescription: string;
-  priority: string;
+  priority: TicketPriority | '';
   category: string;
+  assignee: string;
   agentNotes: string;
 }
 
@@ -75,6 +89,7 @@ export const CreateTicketModal: React.FC<CreateTicketModalProps> = ({
     issueDescription: '',
     priority: '',
     category: '',
+    assignee: '',
     agentNotes: ''
   });
 
@@ -112,6 +127,7 @@ export const CreateTicketModal: React.FC<CreateTicketModalProps> = ({
         issueDescription: '',
         priority: '',
         category: '',
+        assignee: '',
         agentNotes: ''
       });
       setCallDataOptions({
@@ -124,6 +140,14 @@ export const CreateTicketModal: React.FC<CreateTicketModalProps> = ({
       setIsSubmitting(false);
     }
   }, [show]);
+
+  // Only what the agent typed: transcript words are not a description of the issue
+  const triage = useTicketTriage(
+    show,
+    `${ticketForm.issueTitle}\n${ticketForm.issueDescription}`,
+    ticketForm
+  );
+  const suggestedCategory = CATEGORY_VALUES[triage.suggestedCategory];
 
   if (!show) return null;
 
@@ -218,11 +242,10 @@ export const CreateTicketModal: React.FC<CreateTicketModalProps> = ({
       if (!ticketForm.issueDescription.trim()) {
         throw new Error('Issue description is required');
       }
+
+      // The rules miss most urgent tickets (Documentation/TICKET_TRIAGE.md), so a person decides
       if (!ticketForm.priority) {
         throw new Error('Priority is required');
-      }
-      if (!ticketForm.category) {
-        throw new Error('Category is required');
       }
 
       // Generate comprehensive description including selected call data
@@ -232,14 +255,15 @@ export const CreateTicketModal: React.FC<CreateTicketModalProps> = ({
       const ticketData = {
         title: ticketForm.issueTitle,
         description: comprehensiveDescription,
-        priority: ticketForm.priority as 'low' | 'medium' | 'high' | 'urgent',
+        priority: triage.priority,
+        assigned_to: triage.assignedTo || undefined,
         customer_name: ticketForm.customerName || undefined,
         customer_email: ticketForm.customerEmail || undefined,
         customer_phone: ticketForm.customerPhone || undefined,
         call_id: ticketForm.callId || undefined,
         created_from_call: true,
         agent_notes: ticketForm.agentNotes || undefined,
-        issue_category: ticketForm.category || undefined,
+        issue_category: ticketForm.category || suggestedCategory.value,
         tags: [
           ...(callDataOptions.includeTranscript ? ['has-transcript'] : []),
           ...(callDataOptions.includeNotes ? ['has-notes'] : []),
@@ -385,7 +409,9 @@ export const CreateTicketModal: React.FC<CreateTicketModalProps> = ({
                   disabled={isSubmitting}
                   required
                 >
-                  <option value="">Select priority level</option>
+                  <option value="">
+                    Select priority level{triage.triage ? ` (suggested: ${triage.triage.priority})` : ''}
+                  </option>
                   <option value="low">Low - General inquiry</option>
                   <option value="medium">Medium - Standard issue</option>
                   <option value="high">High - Urgent issue</option>
@@ -394,7 +420,7 @@ export const CreateTicketModal: React.FC<CreateTicketModalProps> = ({
               </div>
               <div>
                 <label htmlFor="category" className="block text-sm font-medium text-foreground mb-1">
-                  Category <span className="text-red-500">*</span>
+                  Category
                 </label>
                 <select
                   id="category"
@@ -402,9 +428,8 @@ export const CreateTicketModal: React.FC<CreateTicketModalProps> = ({
                   onChange={(e) => handleTicketFormChange('category', e.target.value)}
                   className="w-full border border-input rounded-md px-3 py-2 text-sm bg-background focus:outline-none focus:ring-2 focus:ring-ring focus:border-ring disabled:opacity-50"
                   disabled={isSubmitting}
-                  required
                 >
-                  <option value="">Select category</option>
+                  <option value="">Auto: {triage.triage ? suggestedCategory.label : 'from the text'}</option>
                   <option value="general">General Support</option>
                   <option value="technical">Technical Issue</option>
                   <option value="billing">Billing & Payment</option>
@@ -412,7 +437,29 @@ export const CreateTicketModal: React.FC<CreateTicketModalProps> = ({
                   <option value="other">Other</option>
                 </select>
               </div>
+              <div>
+                <label htmlFor="assignee" className="block text-sm font-medium text-foreground mb-1">
+                  Assign To
+                </label>
+                <select
+                  id="assignee"
+                  value={ticketForm.assignee}
+                  onChange={(e) => handleTicketFormChange('assignee', e.target.value)}
+                  className="w-full border border-input rounded-md px-3 py-2 text-sm bg-background focus:outline-none focus:ring-2 focus:ring-ring focus:border-ring disabled:opacity-50"
+                  disabled={isSubmitting}
+                >
+                  <option value="">
+                    Auto: {triage.agents.find(agent => agent.id === triage.assignment.agentId)?.name ?? 'unassigned'}
+                  </option>
+                  <option value={UNASSIGNED}>Leave unassigned</option>
+                  {triage.agents.map(agent => (
+                    <option key={agent.id} value={agent.id}>{agent.name}</option>
+                  ))}
+                </select>
+              </div>
             </div>
+
+            <TriageNote {...triage} />
 
             <div>
               <label htmlFor="issue-description" className="block text-sm font-medium text-foreground mb-1">

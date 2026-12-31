@@ -1,0 +1,282 @@
+[
+  {
+    "id": "D001",
+    "title": "Charged twice this month",
+    "description": "My card was charged twice for the March plan. Please refund one of them.",
+    "category": "Billing",
+    "priority": "high"
+  },
+  {
+    "id": "D002",
+    "title": "Need a copy of an invoice",
+    "description": "Could you send me the invoice for last quarter? Our accountant wants it for the file.",
+    "category": "Billing",
+    "priority": "medium"
+  },
+  {
+    "id": "D003",
+    "title": "Switching to yearly",
+    "description": "What would the price be if we paid yearly instead of monthly?",
+    "category": "Billing",
+    "priority": "low"
+  },
+  {
+    "id": "D004",
+    "title": "Refund still not here",
+    "description": "I returned the add-on three weeks ago and still have not got my refund.",
+    "category": "Billing",
+    "priority": "high"
+  },
+  {
+    "id": "D005",
+    "title": "Update card",
+    "description": "Our company card expires next month, how do we put the new one in?",
+    "category": "Billing",
+    "priority": "medium"
+  },
+  {
+    "id": "D006",
+    "title": "VAT number on receipts",
+    "description": "The receipts need to show our VAT number, can you put it on?",
+    "category": "Billing",
+    "priority": "medium"
+  },
+  {
+    "id": "D007",
+    "title": "Checkout down in all stores",
+    "description": "None of our stores can take payments since 9 this morning. The checkout is down everywhere and customers are walking out.",
+    "category": "Technical Support",
+    "priority": "urgent"
+  },
+  {
+    "id": "D008",
+    "title": "Reports page crashes",
+    "description": "Every time I open the monthly report the app crashes. The other pages are fine.",
+    "category": "Technical Support",
+    "priority": "medium"
+  },
+  {
+    "id": "D009",
+    "title": "Slow since the update",
+    "description": "Search has been slow since Tuesday. It still works but takes about ten seconds.",
+    "category": "Technical Support",
+    "priority": "medium"
+  },
+  {
+    "id": "D010",
+    "title": "All customer records gone",
+    "description": "We ran the import and now all our customer records are gone. Two years of history.",
+    "category": "Technical Support",
+    "priority": "urgent"
+  },
+  {
+    "id": "D011",
+    "title": "Calls not connecting",
+    "description": "Nobody on the support team can take calls right now, the phone screen just stays blank.",
+    "category": "Technical Support",
+    "priority": "urgent"
+  },
+  {
+    "id": "D012",
+    "title": "Typo on the settings page",
+    "description": "Small typo: it says \"Prefrences\" at the top of settings.",
+    "category": "Technical Support",
+    "priority": "low"
+  },
+  {
+    "id": "D013",
+    "title": "Export fails",
+    "description": "The CSV export fails with error code 500 and I have to send the numbers to my boss by end of day.",
+    "category": "Technical Support",
+    "priority": "high"
+  },
+  {
+    "id": "D014",
+    "title": "Not urgent: logo looks blurry",
+    "description": "Not urgent at all, but our logo looks blurry on the login page.",
+    "category": "Technical Support",
+    "priority": "low"
+  },
+  {
+    "id": "D015",
+    "title": "Emails arrive twice",
+    "description": "Customers get duplicates of every notification email.",
+    "category": "Technical Support",
+    "priority": "medium"
+  },
+  {
+    "id": "D016",
+    "title": "Integration stopped syncing",
+    "description": "The calendar integration stopped syncing on Friday. We are entering things by hand for now.",
+    "category": "Technical Support",
+    "priority": "medium"
+  },
+  {
+    "id": "D017",
+    "title": "Locked out",
+    "description": "I am locked out of my account and I have a client demo in two hours.",
+    "category": "Account Management",
+    "priority": "high"
+  },
+  {
+    "id": "D018",
+    "title": "Password reset email never comes",
+    "description": "I asked for a password reset four times and no email arrives, so I can't log in.",
+    "category": "Account Management",
+    "priority": "high"
+  },
+  {
+    "id": "D019",
+    "title": "New starter",
+    "description": "Please add a new user for our new colleague who starts next week.",
+    "category": "Account Management",
+    "priority": "medium"
+  },
+  {
+    "id": "D020",
+    "title": "Someone got into our account",
+    "description": "Somebody logged into our admin account from another country and changed the owner email.",
+    "category": "Account Management",
+    "priority": "urgent"
+  },
+  {
+    "id": "D021",
+    "title": "Close account",
+    "description": "We are winding down the business. Please close our account at the end of the month.",
+    "category": "Account Management",
+    "priority": "medium"
+  },
+  {
+    "id": "D022",
+    "title": "Change my name",
+    "description": "I got married, can you change my name on my profile? No rush.",
+    "category": "Account Management",
+    "priority": "low"
+  },
+  {
+    "id": "D023",
+    "title": "Who can see what",
+    "description": "One of our interns has permissions to delete tickets and should not. How do I change the role?",
+    "category": "Account Management",
+    "priority": "medium"
+  },
+  {
+    "id": "D024",
+    "title": "Nobody can sign in",
+    "description": "The entire company is unable to sign in this morning. We are at a standstill.",
+    "category": "Account Management",
+    "priority": "urgent"
+  },
+  {
+    "id": "D025",
+    "title": "Dark mode",
+    "description": "Would love to see a dark mode, my eyes hurt at night.",
+    "category": "Feature Request",
+    "priority": "low"
+  },
+  {
+    "id": "D026",
+    "title": "Shortcut keys",
+    "description": "It would be great if we could assign tickets with a keyboard shortcut.",
+    "category": "Feature Request",
+    "priority": "low"
+  },
+  {
+    "id": "D027",
+    "title": "Spanish version",
+    "description": "Any plans to support Spanish? Half of our team would prefer it.",
+    "category": "Feature Request",
+    "priority": "low"
+  },
+  {
+    "id": "D028",
+    "title": "Bulk edit",
+    "description": "Is there a way to change fifty tickets at once? If not, please add it.",
+    "category": "Feature Request",
+    "priority": "low"
+  },
+  {
+    "id": "D029",
+    "title": "Export to calendar",
+    "description": "I wish I could send due dates to my calendar.",
+    "category": "Feature Request",
+    "priority": "low"
+  },
+  {
+    "id": "D030",
+    "title": "Thanks",
+    "description": "Just wanted to say thank you for the help yesterday, great work.",
+    "category": "General",
+    "priority": "low"
+  },
+  {
+    "id": "D031",
+    "title": "Opening hours",
+    "description": "Are you open on public holidays?",
+    "category": "General",
+    "priority": "low"
+  },
+  {
+    "id": "D032",
+    "title": "Question",
+    "description": "Hi, can someone call me back about our setup?",
+    "category": "General",
+    "priority": "medium"
+  },
+  {
+    "id": "D033",
+    "title": "Help",
+    "description": "Hello, I need some help please.",
+    "category": "General",
+    "priority": "medium"
+  },
+  {
+    "id": "D034",
+    "title": "Partnership",
+    "description": "We run a training firm and want to talk about working together.",
+    "category": "General",
+    "priority": "medium"
+  },
+  {
+    "id": "D035",
+    "title": "Follow-up",
+    "description": "Still need a hand with this one.\n\nOn Monday Support wrote:\n> URGENT: the server is down for everyone\n> we are working on it",
+    "category": "General",
+    "priority": "medium"
+  },
+  {
+    "id": "D036",
+    "title": "Subject said urgent",
+    "description": "Your newsletter had \"urgent\" in the subject and it scared me. Please unsubscribe me.",
+    "category": "General",
+    "priority": "medium"
+  },
+  {
+    "id": "D037",
+    "title": "Site was down yesterday",
+    "description": "The site was down yesterday for an hour. It is working again now, what happened?",
+    "category": "Technical Support",
+    "priority": "low"
+  },
+  {
+    "id": "D038",
+    "title": "This is not a billing question",
+    "description": "This is not a billing question. The chat window won't open in my browser.",
+    "category": "Technical Support",
+    "priority": "medium"
+  },
+  {
+    "id": "D039",
+    "title": "Wrong data shown",
+    "description": "When I open my dashboard I can see other customers' records, with names and phone numbers.",
+    "category": "Technical Support",
+    "priority": "urgent"
+  },
+  {
+    "id": "D040",
+    "title": "Charged after cancelling",
+    "description": "I cancelled in January and was charged again in February.",
+    "category": "Billing",
+    "priority": "high"
+  }
+]
